@@ -73,6 +73,31 @@ _POSIX_SENSITIVE_HOME_DIRS: set[str] = {
 }
 
 
+def _normalize_windows_path_parts(path_str: str) -> list[str]:
+    """Menormalkan path Windows (termasuk prefix `\\\\?\\`) menjadi daftar segmen huruf kecil."""
+    cleaned = path_str.strip().replace("/", "\\")
+    if cleaned.startswith("\\\\?\\"):
+        if cleaned.upper().startswith("\\\\?\\UNC\\"):
+            cleaned = "\\\\" + cleaned[8:]
+        else:
+            cleaned = cleaned[4:]
+    normalized = ntpath.normpath(cleaned)
+    win_path = PureWindowsPath(normalized)
+    return [p.lower().rstrip("\\/") for p in win_path.parts if p.strip()]
+
+
+def _normalize_posix_parts(path: Path) -> list[str]:
+    """Menormalkan segmen path POSIX, termasuk firmlink APFS macOS `/System/Volumes/Data`."""
+    parts = [p.lower() for p in path.parts]
+    if (
+        len(parts) >= 5
+        and parts[1:4] == ["system", "volumes", "data"]
+        and parts[4] in {"users", "home"}
+    ):
+        return [parts[0], *parts[4:]]
+    return parts
+
+
 def validate_target_directory(folder_path: str) -> tuple[bool, str]:
     """Memvalidasi apakah alamat folder aman untuk dipindai dan dirapikan.
 
@@ -119,8 +144,7 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
             except OSError:
                 return False, "Folder yang dipilih tidak dapat diakses saat ini."
 
-        win_path = PureWindowsPath(normalized)
-        parts = [p.lower().rstrip("\\/") for p in win_path.parts if p.strip()]
+        parts = _normalize_windows_path_parts(normalized)
         if len(parts) <= 1:
             return False, HOME_OR_DRIVE_MSG
 
@@ -141,9 +165,14 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
         if sys.platform.startswith("win"):
             try:
                 raw_home = Path.home()
-                home_resolved = raw_home.resolve() if os.name == "nt" else raw_home
-                home_win = PureWindowsPath(ntpath.normpath(str(home_resolved)))
-                home_parts = [p.lower().rstrip("\\/") for p in home_win.parts if p.strip()]
+                if os.name == "nt" and isinstance(raw_home, Path):
+                    try:
+                        home_resolved: Path | PureWindowsPath = raw_home.resolve()
+                    except OSError:
+                        home_resolved = raw_home
+                else:
+                    home_resolved = raw_home
+                home_parts = _normalize_windows_path_parts(str(home_resolved))
                 if parts == home_parts:
                     return False, HOME_OR_DRIVE_MSG
                 if len(parts) > len(home_parts) and parts[: len(home_parts)] == home_parts:
@@ -169,7 +198,7 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
     except OSError:
         return False, "Folder yang dipilih tidak dapat diakses saat ini."
 
-    parts = [p.lower() for p in resolved.parts]
+    parts = _normalize_posix_parts(resolved)
     if len(parts) <= 1:
         return False, SYSTEM_FOLDER_MSG
 
@@ -199,15 +228,12 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
             return False, SYSTEM_FOLDER_MSG
 
     try:
-        home_resolved = Path.home().resolve()
-        if resolved == home_resolved:
+        home_parts = _normalize_posix_parts(Path.home().resolve())
+        if parts == home_parts:
             return False, HOME_OR_DRIVE_MSG
-        try:
-            rel = resolved.relative_to(home_resolved)
-            if rel.parts and rel.parts[0].lower() in _POSIX_SENSITIVE_HOME_DIRS:
+        if len(parts) > len(home_parts) and parts[: len(home_parts)] == home_parts:
+            if parts[len(home_parts)] in _POSIX_SENSITIVE_HOME_DIRS:
                 return False, SYSTEM_FOLDER_MSG
-        except ValueError:
-            pass
     except OSError:
         pass
 

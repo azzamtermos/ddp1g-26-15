@@ -8,6 +8,7 @@ Menguji skenario pemindaian direktori berbasis pathlib.Path:
 """
 
 from pathlib import Path
+import sys
 from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
@@ -469,14 +470,32 @@ def test_scan_ignores_symlinks_office_locks_os_metadata_and_shortcuts(tmp_path: 
         "~$RPP_Matematika.docx",
         "desktop.ini",
         "Thumbs.db",
-        "Icon\r",
         "Rekap_Nilai.lnk",
         "Portal_Sekolah.url",
         "Dapodik.desktop",
         "Portal.webloc",
     ]
+    if sys.platform != "win32":
+        ignored_names.append("Icon\r")
     for name in ignored_names:
         (tmp_path / name).write_bytes(b"ignored-entry")
+
+    class _FakeIconEntry:
+        """Stub entri file untuk menguji pengecualian `Icon\\r` di Windows NTFS secara aman."""
+
+        name = "Icon\r"
+        suffix = ""
+
+        @staticmethod
+        def is_symlink() -> bool:
+            return False
+
+        @staticmethod
+        def is_file() -> bool:
+            return True
+
+    assert "icon\r" in scanner.ignored_system_files
+    assert scanner._should_ignore_entry(_FakeIconEntry()) is True  # type: ignore[arg-type]
 
     items = scanner.scan_directory(str(tmp_path))
 

@@ -5,6 +5,7 @@ lintas platform (Linux, macOS, Windows), sekaligus memastikan folder dokumen
 biasa seperti Downloads, Documents, dan demo_sandbox tetap diizinkan.
 """
 
+import os
 from pathlib import Path, PureWindowsPath
 import sys
 
@@ -174,8 +175,13 @@ def test_blocks_relocated_windows_home_and_symlink_to_system_dir(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Memastikan symlink menuju folder sistem diblokir serta home Windows terelokasi ikut dicegah."""
-    sys_symlink = tmp_path / "tautan_etc"
-    sys_symlink.symlink_to(Path("/etc"))
+    system_target = (
+        Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        if os.name == "nt"
+        else Path("/etc")
+    )
+    sys_symlink = tmp_path / "tautan_sistem"
+    sys_symlink.symlink_to(system_target, target_is_directory=True)
     is_safe_sym, msg_sym = validate_target_directory(str(sys_symlink))
     assert is_safe_sym is False
     assert msg_sym != ""
@@ -187,6 +193,9 @@ def test_blocks_relocated_windows_home_and_symlink_to_system_dir(
     assert is_safe_reloc is False
     assert msg_reloc != ""
 
+    is_safe_reloc_case, _ = validate_target_directory("d:\\profiles\\guru\\")
+    assert is_safe_reloc_case is False
+
     is_safe_reloc_appdata, _ = validate_target_directory(r"D:\Profiles\Guru\AppData\Roaming")
     assert is_safe_reloc_appdata is False
 
@@ -194,3 +203,36 @@ def test_blocks_relocated_windows_home_and_symlink_to_system_dir(
         r"C:\Users\runneradmin\AppData\Local\Temp\pytest-0\test_1"
     )
     assert is_safe_win_temp is True
+
+    if os.name == "nt":
+        monkeypatch.setattr(Path, "home", lambda: Path(r"D:\Profiles\Guru"))
+        assert validate_target_directory(r"D:\Profiles\Guru")[0] is False
+        assert validate_target_directory(r"D:\Profiles\Guru\AppData\Roaming")[0] is False
+
+
+def test_macos_apfs_data_volume_unwrapping_and_protection() -> None:
+    """Memastikan firmlink APFS macOS /System/Volumes/Data/Users|home dievaluasi akurat."""
+    blocked_apfs = [
+        "/System/Volumes/Data",
+        "/System/Volumes/Data/Library",
+        "/System/Volumes/Data/Applications",
+        "/System/Volumes/Data/Users",
+        "/System/Volumes/Data/Users/guru",
+        "/System/Volumes/Data/Users/guru/Library",
+        "/System/Volumes/Data/home",
+        "/System/Volumes/Data/home/guru",
+        "/System/Volumes/Data/home/guru/.ssh",
+    ]
+    for path_str in blocked_apfs:
+        is_safe, message = validate_target_directory(path_str)
+        assert is_safe is False, f"Seharusnya memblokir path APFS: {path_str}"
+        assert message != ""
+
+    allowed_apfs = [
+        "/System/Volumes/Data/Users/guru/Documents",
+        "/System/Volumes/Data/home/guru/Downloads",
+    ]
+    for path_str in allowed_apfs:
+        is_safe, message = validate_target_directory(path_str)
+        assert is_safe is True, f"Seharusnya mengizinkan subfolder user APFS: {path_str}"
+        assert message == ""
