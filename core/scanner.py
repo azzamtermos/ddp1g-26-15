@@ -38,19 +38,36 @@ class FolderScanner:
     MIN_TITLE_WORDS: int = 2
     MAX_TITLE_WORDS: int = 7
     MAX_OUTPUT_TITLE_WORDS: int = 6
+    PROFILE_RULES_MAP: dict[str, str] = {
+        "guru": "data/default_rules.json",
+        "umum": "data/general_rules.json",
+    }
 
     def __init__(
         self,
-        rules_path: str = "data/default_rules.json",
+        rules_path: str | None = None,
         text_rules_path: str = "data/text_rules.json",
+        profile: str = "guru",
     ) -> None:
         """Menginisialisasi pemindai folder serta memuat seluruh aturan JSON satu kali.
 
         Args:
             rules_path: Alamat relatif atau absolut menuju file konfigurasi kategori JSON.
+                Jika `None`, otomatis memilih file aturan berdasarkan `profile`.
             text_rules_path: Alamat relatif atau absolut menuju file pola teks JSON.
+            profile: Profil klasifikasi aktif (`'guru'` atau `'umum'`).
         """
-        self.rules_path: Path = self._resolve_data_path(rules_path)
+        normalized_profile = (profile or "guru").strip().lower()
+        self.profile: str = (
+            normalized_profile if normalized_profile in self.PROFILE_RULES_MAP else "guru"
+        )
+        selected_rules = (
+            rules_path
+            if (rules_path is not None and str(rules_path).strip())
+            else self.PROFILE_RULES_MAP[self.profile]
+        )
+
+        self.rules_path: Path = self._resolve_data_path(selected_rules)
         self.text_rules_path: Path = self._resolve_data_path(text_rules_path)
 
         self.rules_data: dict[str, Any] = self._load_json(
@@ -71,15 +88,45 @@ class FolderScanner:
             },
         )
 
-        # Pre-kompilasi aturan kategori ke set agar cepat saat iterasi file
+        # Pre-kompilasi aturan kategori ke set & regex batas kata agar cepat saat iterasi file
         self.default_category: str = str(self.rules_data.get("default_category", "Lainnya"))
         self.quarantine_folder: str = str(
-            self.rules_data.get("quarantine_folder", "_Karantina_Duplikat")
+            self.rules_data.get("quarantine_folder")
+            or self.rules_data.get("duplicate_folder")
+            or "_Karantina_Duplikat"
         )
+        self.temp_download_extensions: set[str] = {
+            str(ext).lower()
+            for ext in self.rules_data.get(
+                "temp_download_extensions",
+                [".crdownload", ".part", ".tmp", ".download", ".opdownload"],
+            )
+        }
+        self.ignored_prefixes: tuple[str, ...] = tuple(
+            str(prefix)
+            for prefix in self.rules_data.get("ignored_prefixes", [".", "~$"])
+            if str(prefix)
+        )
+        self.ignored_system_files: set[str] = {
+            str(name).lower()
+            for name in self.rules_data.get(
+                "ignored_system_files",
+                ["desktop.ini", "thumbs.db", "ehthumbs.db", "ehthumbs_vista.db", "icon\r"],
+            )
+        }
+        self.ignored_extensions: set[str] = {
+            str(ext).lower()
+            for ext in self.rules_data.get(
+                "ignored_extensions",
+                [".lnk", ".url", ".desktop", ".webloc"],
+            )
+        }
         self._token_pattern: re.Pattern[str] = re.compile(r"[a-z0-9]+")
-        self._sep_pattern: re.Pattern[str] = re.compile(r"[\s_-]+")
+        self._sep_pattern: re.Pattern[str] = re.compile(r"[\s_.-]+")
 
-        self._compiled_categories: list[tuple[str, set[str], set[str], set[str]]] = []
+        self._compiled_categories: list[
+            tuple[str, set[str], set[str], list[re.Pattern[str]]]
+        ] = []
         for category_name, rule in self.rules_data.get("categories", {}).items():
             if not isinstance(rule, dict):
                 continue
@@ -91,8 +138,12 @@ class FolderScanner:
                 for kw in raw_partial
                 if str(kw).strip()
             }
+            partial_patterns = [
+                re.compile(rf"(?<!\w){re.escape(kw)}(?!\w)")
+                for kw in sorted(partial_keywords)
+            ]
             self._compiled_categories.append(
-                (str(category_name), extensions, exact_keywords, partial_keywords)
+                (str(category_name), extensions, exact_keywords, partial_patterns)
             )
 
         # Pre-kompilasi pola teks & regex satu kali di __init__
@@ -145,6 +196,22 @@ class FolderScanner:
                 continue
         return compiled
 
+    def _should_ignore_entry(self, entry: Path) -> bool:
+        """Memeriksa apakah entri harus dilewati (symlink, lock Office, metadata OS, shortcut)."""
+        try:
+            if entry.is_symlink() or not entry.is_file():
+                return True
+        except OSError:
+            return True
+
+        if self.ignored_prefixes and entry.name.startswith(self.ignored_prefixes):
+            return True
+        if entry.name.lower() in self.ignored_system_files:
+            return True
+        if entry.suffix.lower() in self.ignored_extensions:
+            return True
+        return False
+
     def scan_directory(
         self,
         folder_path: str,
@@ -152,9 +219,10 @@ class FolderScanner:
     ) -> list[FilePlanItem]:
         """Memindai seluruh file tingkat pertama di dalam folder target.
 
-        Mengabaikan subfolder kategori dan folder `_Karantina_Duplikat/`,
-        melaporkan progres secara berkala lewat `progress_callback`, serta
-        mengembalikan daftar rencana perapian (`FilePlanItem`).
+        Mengabaikan subfolder kategori, `_Karantina_Duplikat/`, symlink,
+        file lock Office (`~$*`), file metadata OS (`desktop.ini`, `Thumbs.db`),
+        dan shortcut OS (`.lnk`, `.url`, `.desktop`, `.webloc`), lalu melaporkan
+        progres secara berkala lewat `progress_callback`.
 
         Args:
             folder_path: Alamat folder yang akan dipindai.
@@ -169,13 +237,11 @@ class FolderScanner:
             return []
 
         try:
-            all_entries = [
-                entry
-                for entry in target_dir.iterdir()
-                if entry.is_file() and not entry.name.startswith(".")
-            ]
-        except PermissionError:
+            raw_entries = list(target_dir.iterdir())
+        except OSError:
             return []
+
+        all_entries = [entry for entry in raw_entries if not self._should_ignore_entry(entry)]
 
         total_files = len(all_entries)
         if total_files == 0:
@@ -193,7 +259,18 @@ class FolderScanner:
 
             is_generic = self._is_generic_filename(file_path)
             doc_hint = self.extract_document_hint(file_path) if is_generic else None
+            smart_name = (
+                self.propose_smart_name(file_path, doc_hint=doc_hint)
+                if (is_generic and doc_hint)
+                else file_path.name
+            )
+            has_smart_name = smart_name != file_path.name
+
             category = self.determine_category(file_path, doc_text=doc_hint)
+            if has_smart_name and self.profile == "guru":
+                renamed_category = self.determine_category(Path(smart_name), doc_text=None)
+                if renamed_category != self.default_category:
+                    category = renamed_category
 
             if category == self.default_category:
                 is_skipped = True
@@ -203,12 +280,7 @@ class FolderScanner:
                 status_label = "Dibiarkan (Perlu Cek Manual)"
             else:
                 is_skipped = False
-                smart_name = (
-                    self.propose_smart_name(file_path, doc_hint=doc_hint)
-                    if (is_generic and doc_hint)
-                    else file_path.name
-                )
-                suggested_name = smart_name if smart_name != file_path.name else None
+                suggested_name = smart_name if has_smart_name else None
                 proposed_name = suggested_name if suggested_name else file_path.name
                 proposed_path = target_dir / category / proposed_name
                 status_label = "Siap Dirapikan"
@@ -350,6 +422,9 @@ class FolderScanner:
             'Materi_dan_Bahan_Ajar', atau 'Lainnya').
         """
         ext = file_path.suffix.lower()
+        if ext in self.temp_download_extensions:
+            return self.default_category
+
         stem_lower = file_path.stem.lower()
 
         # Langkah 1: Kecocokan ekstensi pasti
@@ -357,11 +432,13 @@ class FolderScanner:
             if ext in extensions:
                 return category_name
 
-        # Langkah 2: Kecocokan kata kunci pada nama file
+        # Langkah 2: Kecocokan kata kunci pada nama file (word-boundary aman)
         tokens = set(self._token_pattern.findall(stem_lower))
         normalized_stem = self._sep_pattern.sub(" ", stem_lower).strip()
-        for category_name, _, exact_keywords, partial_keywords in self._compiled_categories:
-            if exact_keywords & tokens or any(kw in normalized_stem for kw in partial_keywords):
+        for category_name, _, exact_keywords, partial_patterns in self._compiled_categories:
+            if exact_keywords & tokens or any(
+                pattern.search(normalized_stem) for pattern in partial_patterns
+            ):
                 return category_name
 
         # Langkah 3: Kecocokan kata kunci dari ~400 karakter pertama isi teks dokumen
@@ -369,9 +446,9 @@ class FolderScanner:
             snippet = doc_text[: self.CLASSIFICATION_TEXT_LIMIT].lower()
             text_tokens = set(self._token_pattern.findall(snippet))
             normalized_text = self._sep_pattern.sub(" ", snippet).strip()
-            for category_name, _, exact_keywords, partial_keywords in self._compiled_categories:
+            for category_name, _, exact_keywords, partial_patterns in self._compiled_categories:
                 if exact_keywords & text_tokens or any(
-                    kw in normalized_text for kw in partial_keywords
+                    pattern.search(normalized_text) for pattern in partial_patterns
                 ):
                     return category_name
 

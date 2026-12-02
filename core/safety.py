@@ -4,8 +4,11 @@ Seluruh logika pemeriksaan path (lintas Linux, macOS, dan Windows) ditempatkan
 di paket `core/` agar lapisan `ui/` tetap bebas dari impor `os`, `shutil`, atau `pathlib`.
 """
 
+import ntpath
+import os
 from pathlib import Path, PureWindowsPath
 import re
+import sys
 
 SYSTEM_FOLDER_MSG: str = (
     "Folder ini berisi file penting milik sistem komputer. "
@@ -17,7 +20,9 @@ HOME_OR_DRIVE_MSG: str = (
     "Pilih subfolder khusus seperti Downloads, Dokumen, atau folder tugas Anda."
 )
 
-_WINDOWS_PATH_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z]:([\\/]|$)")
+_WINDOWS_DRIVE_PREFIX_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z]:")
+_WINDOWS_DRIVE_RELATIVE_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z]:(?![\\/]|$)")
+_WINDOWS_DRIVE_ONLY_PATTERN: re.Pattern[str] = re.compile(r"^[a-zA-Z]:$")
 
 _WINDOWS_SYSTEM_DIRS: set[str] = {
     "windows",
@@ -30,6 +35,15 @@ _WINDOWS_SYSTEM_DIRS: set[str] = {
     "perflogs",
 }
 
+_WINDOWS_SENSITIVE_HOME_DIRS: set[str] = {
+    "appdata",
+    ".ssh",
+    ".config",
+    ".local",
+    ".gnupg",
+    ".cache",
+}
+
 _POSIX_SYSTEM_DIRS: set[str] = {
     "bin",
     "boot",
@@ -37,6 +51,7 @@ _POSIX_SYSTEM_DIRS: set[str] = {
     "etc",
     "lib",
     "lib64",
+    "opt",
     "proc",
     "run",
     "sbin",
@@ -46,17 +61,27 @@ _POSIX_SYSTEM_DIRS: set[str] = {
     "system",
     "library",
     "applications",
-    "private",
+}
+
+_POSIX_SENSITIVE_HOME_DIRS: set[str] = {
+    "library",
+    ".ssh",
+    ".config",
+    ".local",
+    ".gnupg",
+    ".cache",
 }
 
 
 def validate_target_directory(folder_path: str) -> tuple[bool, str]:
     """Memvalidasi apakah alamat folder aman untuk dipindai dan dirapikan.
 
-    Menolak direktori sistem operasi (root `/`, `/etc`, `/usr`, `C:\\Windows`,
-    `Program Files`, dsb.), root drive (`C:\\`, `D:\\`), serta folder utama
-    pengguna langsung (`~`, `/home/<user>`, `C:\\Users\\<user>`) untuk mencegah
-    perapian tidak disengaja pada folder kritis.
+    Menolak direktori sistem operasi (root `/`, `/etc`, `/usr`, `/opt`, `C:\\Windows`,
+    `Program Files`, dsb.), path traversal `..`, symlink menuju folder sistem,
+    root drive/UNC (`C:\\`, `//server/share`), folder data sensitif (`AppData`,
+    `~/Library`, `~/.ssh`, `~/.config`, `~/.local/share`), serta folder utama
+    pengguna langsung (`~`, `/home/<user>`, `C:\\Users\\<user>`, home Windows
+    terelokasi) untuk mencegah perapian tidak disengaja pada folder kritis.
 
     Args:
         folder_path: Alamat folder yang dipilih atau dijatuhkan pengguna.
@@ -68,9 +93,33 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
     if not cleaned:
         return False, "Silakan pilih folder yang ingin dirapikan terlebih dahulu."
 
+    if sys.platform.startswith("win") and cleaned.startswith("~"):
+        try:
+            cleaned = str(Path(cleaned).expanduser())
+        except OSError:
+            return False, "Folder yang dipilih tidak dapat diakses saat ini."
+
+    is_windows_style = (
+        bool(_WINDOWS_DRIVE_PREFIX_PATTERN.match(cleaned))
+        or cleaned.startswith("\\\\")
+        or (cleaned.startswith("//") and not cleaned.startswith("///"))
+    )
+
     # 1. Penanganan path bergaya Windows (lintas platform)
-    if _WINDOWS_PATH_PATTERN.match(cleaned) or cleaned.startswith("\\\\"):
-        win_path = PureWindowsPath(cleaned)
+    if is_windows_style:
+        if _WINDOWS_DRIVE_RELATIVE_PATTERN.match(cleaned):
+            return False, HOME_OR_DRIVE_MSG
+        if _WINDOWS_DRIVE_ONLY_PATTERN.match(cleaned):
+            return False, HOME_OR_DRIVE_MSG
+
+        normalized = ntpath.normpath(cleaned.replace("/", "\\"))
+        if os.name == "nt":
+            try:
+                normalized = str(Path(normalized).expanduser().resolve())
+            except OSError:
+                return False, "Folder yang dipilih tidak dapat diakses saat ini."
+
+        win_path = PureWindowsPath(normalized)
         parts = [p.lower().rstrip("\\/") for p in win_path.parts if p.strip()]
         if len(parts) <= 1:
             return False, HOME_OR_DRIVE_MSG
@@ -79,12 +128,42 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
         if top_dir in _WINDOWS_SYSTEM_DIRS:
             return False, SYSTEM_FOLDER_MSG
 
-        if top_dir == "users" and len(parts) in (2, 3):
-            return False, HOME_OR_DRIVE_MSG
+        if top_dir == "users":
+            if len(parts) in (2, 3):
+                return False, HOME_OR_DRIVE_MSG
+            if len(parts) >= 4 and parts[3] in _WINDOWS_SENSITIVE_HOME_DIRS:
+                is_win_temp_subdir = (
+                    len(parts) >= 7 and parts[3:6] == ["appdata", "local", "temp"]
+                )
+                if not is_win_temp_subdir:
+                    return False, SYSTEM_FOLDER_MSG
+
+        if sys.platform.startswith("win"):
+            try:
+                raw_home = Path.home()
+                home_resolved = raw_home.resolve() if os.name == "nt" else raw_home
+                home_win = PureWindowsPath(ntpath.normpath(str(home_resolved)))
+                home_parts = [p.lower().rstrip("\\/") for p in home_win.parts if p.strip()]
+                if parts == home_parts:
+                    return False, HOME_OR_DRIVE_MSG
+                if len(parts) > len(home_parts) and parts[: len(home_parts)] == home_parts:
+                    rel_parts = parts[len(home_parts) :]
+                    if rel_parts[0] in _WINDOWS_SENSITIVE_HOME_DIRS:
+                        is_win_temp_subdir = (
+                            len(rel_parts) >= 4
+                            and rel_parts[:3] == ["appdata", "local", "temp"]
+                        )
+                        if not is_win_temp_subdir:
+                            return False, SYSTEM_FOLDER_MSG
+            except OSError:
+                pass
 
         return True, ""
 
     # 2. Penanganan path POSIX (Linux / macOS)
+    if not cleaned.startswith("/") and not cleaned.startswith("~"):
+        return False, HOME_OR_DRIVE_MSG
+
     try:
         resolved = Path(cleaned).expanduser().resolve()
     except OSError:
@@ -98,17 +177,38 @@ def validate_target_directory(folder_path: str) -> tuple[bool, str]:
     if top_dir in _POSIX_SYSTEM_DIRS:
         return False, SYSTEM_FOLDER_MSG
 
-    try:
-        home_resolved = Path.home().resolve()
-        if resolved == home_resolved:
-            return False, HOME_OR_DRIVE_MSG
-    except OSError:
-        pass
+    if top_dir == "private":
+        is_private_tmp = len(parts) >= 3 and parts[2] == "tmp"
+        is_private_var_folders = (
+            len(parts) >= 4 and parts[2] == "var" and parts[3] == "folders"
+        )
+        if not (is_private_tmp or is_private_var_folders):
+            return False, SYSTEM_FOLDER_MSG
 
-    if len(parts) == 2 and top_dir in {"root", "home", "users"}:
+    if top_dir == "root":
+        return False, HOME_OR_DRIVE_MSG
+
+    if len(parts) == 2 and top_dir in {"home", "users", "volumes"}:
         return False, HOME_OR_DRIVE_MSG
 
     if len(parts) == 3 and top_dir in {"home", "users"}:
         return False, HOME_OR_DRIVE_MSG
+
+    if top_dir in {"home", "users"} and len(parts) >= 4:
+        if parts[3] in _POSIX_SENSITIVE_HOME_DIRS:
+            return False, SYSTEM_FOLDER_MSG
+
+    try:
+        home_resolved = Path.home().resolve()
+        if resolved == home_resolved:
+            return False, HOME_OR_DRIVE_MSG
+        try:
+            rel = resolved.relative_to(home_resolved)
+            if rel.parts and rel.parts[0].lower() in _POSIX_SENSITIVE_HOME_DIRS:
+                return False, SYSTEM_FOLDER_MSG
+        except ValueError:
+            pass
+    except OSError:
+        pass
 
     return True, ""

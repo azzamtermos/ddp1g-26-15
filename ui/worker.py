@@ -28,25 +28,30 @@ class ScanWorker(QThread):
     def __init__(
         self,
         folder_path: str,
-        rules_path: str = "data/default_rules.json",
+        rules_path: str | None = None,
+        profile: str = "guru",
         parent: QObject | None = None,
     ) -> None:
         """Menyiapkan worker pemeriksaan untuk alamat folder target.
 
         Args:
             folder_path: Alamat folder yang akan diperiksa.
-            rules_path: Alamat file konfigurasi aturan kategori JSON.
+            rules_path: Alamat file konfigurasi aturan kategori JSON (opsional).
+            profile: Profil klasifikasi aktif (`'guru'` atau `'umum'`).
             parent: Objek induk QObject (opsional).
         """
         super().__init__(parent)
         self.folder_path: str = folder_path
-        self.rules_path: str = rules_path
+        self.rules_path: str | None = rules_path
+        self.profile: str = profile
 
     def run(self) -> None:
         """Menjalankan tahapan pemeriksaan folder, cek duplikat, dan hitung penghematan ruang."""
         try:
-            scanner = FolderScanner(rules_path=self.rules_path)
-            duplicate_finder = DuplicateFinder()
+            scanner = FolderScanner(rules_path=self.rules_path, profile=self.profile)
+            duplicate_finder = DuplicateFinder(
+                rules_path=self.rules_path, profile=self.profile
+            )
 
             self.progress_updated.emit(0, "Sedang memeriksa isi folder...")
             items = scanner.scan_directory(

@@ -12,9 +12,35 @@
     ".appimage",
     ".tmp",
     ".crdownload",
-    ".part"
+    ".part",
+    ".download",
+    ".opdownload"
   ],
   "obsolete_age_days": 30,
+  "temp_download_extensions": [
+    ".crdownload",
+    ".part",
+    ".tmp",
+    ".download",
+    ".opdownload"
+  ],
+  "ignored_prefixes": [
+    ".",
+    "~$"
+  ],
+  "ignored_system_files": [
+    "desktop.ini",
+    "thumbs.db",
+    "ehthumbs.db",
+    "ehthumbs_vista.db",
+    "icon\r"
+  ],
+  "ignored_extensions": [
+    ".lnk",
+    ".url",
+    ".desktop",
+    ".webloc"
+  ],
   "categories": {
     "Administrasi_dan_Nilai": {
       "exact_keywords": [
@@ -85,11 +111,19 @@
         "tata tertib",
         "mutasi siswa",
         "mutasi guru",
-        "skhu"
+        "skhu",
+        "supervisi",
+        "instrumen",
+        "juknis",
+        "simpeg",
+        "rundown",
+        "upacara",
+        "proposal"
       ],
       "extensions": [
         ".xlsx",
         ".xls",
+        ".xlsm",
         ".csv",
         ".ods"
       ]
@@ -145,7 +179,9 @@
         "lomba",
         "bank soal",
         "paket soal",
-        "lembar jawab"
+        "lembar jawab",
+        "latihan",
+        "naskah"
       ],
       "extensions": []
     },
@@ -195,7 +231,11 @@
         "makalah",
         "karya ilmiah",
         "skripsi",
-        "jurnal ilmiah"
+        "jurnal ilmiah",
+        "lembar kerja",
+        "worksheet",
+        "pelatihan",
+        "workshop"
       ],
       "extensions": [
         ".pptx",
@@ -234,7 +274,8 @@
         ".wav",
         ".m4a",
         ".flac",
-        ".ogg"
+        ".ogg",
+        ".aac"
       ]
     },
     "Paket_File_ZIP": {

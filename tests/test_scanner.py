@@ -11,6 +11,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
+import pytest
+
 from core.scanner import FolderScanner
 
 
@@ -307,3 +309,196 @@ def test_smart_rename_generic_docx_via_zipfile_xml(tmp_path: Path) -> None:
     assert item.category == "Materi_dan_Bahan_Ajar"
     assert item.is_skipped is False
     assert item.suggested_name == "Modul_Ajar_Algoritma_Pemrograman.docx"
+
+
+def test_general_mode_sorts_by_extension_and_skips_unknown(tmp_path: Path) -> None:
+    """Memastikan Mode Umum mengelompokkan file murni menurut tipe/ekstensi ke general_rules.json."""
+    files_to_expected = {
+        "Soal_Ujian_Matematika.pdf": "Dokumen",
+        "catatan_rapat.md": "Dokumen",
+        "Paparan_Rapat.pptx": "Presentasi",
+        "Data_Anggaran.xlsm": "Spreadsheet",
+        "Foto_Liburan.png": "Foto_dan_Gambar",
+        "Rekaman_Suara.aac": "Video_dan_Audio",
+        "Arsip_Lama.zip": "Paket_File_ZIP",
+        "Setup_App.exe": "Installer_Aplikasi",
+        "file_aneh.xyz": "Lainnya",
+    }
+    for name in files_to_expected:
+        (tmp_path / name).write_bytes(b"dummy-content")
+
+    scanner = FolderScanner(profile="umum")
+    items = scanner.scan_directory(str(tmp_path))
+    by_name = {item.file_name: item for item in items}
+
+    for filename, expected_cat in files_to_expected.items():
+        assert by_name[filename].category == expected_cat
+        if expected_cat == "Lainnya":
+            assert by_name[filename].is_skipped is True
+        else:
+            assert by_name[filename].is_skipped is False
+
+
+def test_generic_regex_does_not_false_match_indonesian_words(tmp_path: Path) -> None:
+    """Memastikan pola WA hanya cocok pada pola WhatsApp, bukan kata seperti Siswa2026 atau Mahasiswa123."""
+    scanner = FolderScanner(profile="guru")
+
+    valid_names = ["Siswa2026.pdf", "Mahasiswa123.docx", "Sewa2025.pdf"]
+    for name in valid_names:
+        file_path = tmp_path / name
+        _create_test_pdf(file_path, ["UNDANGAN RAPAT UMUM"]) if name.endswith(".pdf") else _create_test_docx(file_path, ["MODUL AJAR"])
+        assert scanner._is_generic_filename(file_path) is False
+
+    generic_names = ["DOC-20261118-WA0004.pdf", "IMG_20261118_WA0012.pdf", "WA0001.pdf"]
+    for name in generic_names:
+        assert scanner._is_generic_filename(tmp_path / name) is True
+
+
+def test_guru_mode_reevaluates_category_from_smart_rename(tmp_path: Path) -> None:
+    """Memastikan Mode Guru mengevaluasi ulang kategori dari usulan nama baru hasil smart rename."""
+    scanner = FolderScanner(profile="guru")
+    pdf_path = tmp_path / "DOC-20261118-WA0088.pdf"
+    _create_test_pdf(
+        pdf_path,
+        [
+            "PEMERINTAH KOTA DEPOK PROVINSI JAWA BARAT",
+            "DINAS PENDIDIKAN WILAYAH DUA",
+            "Jl. Margonda Raya Kavling Seratus Dua Puluh Lima Kecamatan Beji",
+            "Jl. Nusantara Raya Blok C Komplek Perkantoran Kota Depok Kode Pos 16421",
+            "Telp. 021-7750000 Email kontak@contohsekolah.example Website www.contohsekolah.example",
+            "Jl. Kartini Raya Nomor Lima Puluh Enam Kelurahan Pancoran Mas Kota Depok",
+            "Nomor: 420/088/PAN/2026",
+            "Lampiran: Satu Berkas Dokumen Resmi Panitia",
+            "SOAL LATIHAN MATEMATIKA",
+        ],
+    )
+
+    items = scanner.scan_directory(str(tmp_path))
+
+    assert len(items) == 1
+    item = items[0]
+    assert item.suggested_name == "Soal_Latihan_Matematika.pdf"
+    assert item.category == "Soal_dan_Ujian"
+    assert item.is_skipped is False
+
+
+def test_guru_mode_new_extensions_keywords_and_skips_extract_for_non_generic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Memastikan ekstensi/kata kunci baru Mode Guru cocok dan ekstraksi tidak dijalankan untuk file non-generik."""
+    scanner = FolderScanner(profile="guru")
+
+    (tmp_path / "Rekaman_Suara.aac").write_bytes(b"audio")
+    (tmp_path / "Makro_Keuangan.xlsm").write_bytes(b"xlsm")
+    (tmp_path / "Laporan_Supervisi_Kelas.pdf").write_bytes(b"pdf")
+    (tmp_path / "Lembar_Kerja_Peserta.pdf").write_bytes(b"pdf")
+    (tmp_path / "Latihan_Geometri.pdf").write_bytes(b"pdf")
+    non_generic_pdf = tmp_path / "Dokumen_Tak_Dikenal.pdf"
+    _create_test_pdf(non_generic_pdf, ["SOAL UJIAN AKHIR SEMESTER"])
+
+    extract_calls: list[str] = []
+    orig_extract = scanner.extract_document_hint
+
+    def spy_extract(file_path: Path) -> str | None:
+        extract_calls.append(file_path.name)
+        return orig_extract(file_path)
+
+    monkeypatch.setattr(scanner, "extract_document_hint", spy_extract)
+
+    items = scanner.scan_directory(str(tmp_path))
+    by_name = {item.file_name: item for item in items}
+
+    assert by_name["Rekaman_Suara.aac"].category == "Video_dan_Audio"
+    assert by_name["Makro_Keuangan.xlsm"].category == "Administrasi_dan_Nilai"
+    assert by_name["Laporan_Supervisi_Kelas.pdf"].category == "Administrasi_dan_Nilai"
+    assert by_name["Lembar_Kerja_Peserta.pdf"].category == "Materi_dan_Bahan_Ajar"
+    assert by_name["Latihan_Geometri.pdf"].category == "Soal_dan_Ujian"
+    assert by_name["Dokumen_Tak_Dikenal.pdf"].is_skipped is True
+    assert extract_calls == []
+
+
+def test_scan_ignores_symlinks_office_locks_os_metadata_and_shortcuts(tmp_path: Path) -> None:
+    """Memastikan symlink, lock Office (~$*), metadata OS, dan shortcut diabaikan sepenuhnya."""
+    scanner = FolderScanner(profile="guru")
+
+    real_file = tmp_path / "RPP_Asli.pdf"
+    real_file.write_bytes(b"konten-rpp-asli")
+
+    # Symlink valid dan broken symlink wajib diabaikan
+    (tmp_path / "Tautan_RPP.pdf").symlink_to(real_file)
+    (tmp_path / "Tautan_Rusak.pdf").symlink_to(tmp_path / "tidak_ada.pdf")
+
+    # File lock MS Office, metadata non-dot OS, dan shortcut OS wajib diabaikan
+    ignored_names = [
+        "~$Rekap_Nilai.xlsx",
+        "~$RPP_Matematika.docx",
+        "desktop.ini",
+        "Thumbs.db",
+        "Icon\r",
+        "Rekap_Nilai.lnk",
+        "Portal_Sekolah.url",
+        "Dapodik.desktop",
+        "Portal.webloc",
+    ]
+    for name in ignored_names:
+        (tmp_path / name).write_bytes(b"ignored-entry")
+
+    items = scanner.scan_directory(str(tmp_path))
+
+    assert [item.file_name for item in items] == ["RPP_Asli.pdf"]
+
+
+def test_temp_download_extensions_never_categorized_by_keywords(tmp_path: Path) -> None:
+    """Memastikan unduhan sementara (.crdownload/.part/.tmp/.download/.opdownload) tetap is_skipped=True."""
+    scanner = FolderScanner(profile="guru")
+    scanner_umum = FolderScanner(profile="umum")
+
+    temp_files = [
+        "Soal_UTS.pdf.crdownload",
+        "Rekap_Nilai.xlsx.part",
+        "RPP_Bab1.docx.tmp",
+        "Materi_Ajar.download",
+        "Video_Kelas.opdownload",
+    ]
+    for name in temp_files:
+        (tmp_path / name).write_bytes(b"sedang-diunduh")
+
+    for active_scanner in (scanner, scanner_umum):
+        items = active_scanner.scan_directory(str(tmp_path))
+        assert len(items) == len(temp_files)
+        for item in items:
+            assert item.category == "Lainnya"
+            assert item.is_skipped is True
+            assert item.suggested_name is None
+
+
+def test_partial_keywords_word_boundary_prevents_false_positives(tmp_path: Path) -> None:
+    """Memastikan pencocokan partial_keywords berbasis batas kata dan mendukung pemisah titik."""
+    scanner = FolderScanner(profile="guru")
+
+    expected = {
+        "Materi_Pelatihan_Kurikulum_Merdeka.pdf": "Materi_dan_Bahan_Ajar",
+        "Pelatihan_Guru_Penggerak.pdf": "Materi_dan_Bahan_Ajar",
+        "Materi_Sistem_Peredaran_Darah.pdf": "Materi_dan_Bahan_Ajar",
+        "Sistem_Peredaran_Darah.pdf": "Lainnya",
+        "Materi_Perulangan_Python.pdf": "Materi_dan_Bahan_Ajar",
+        "Perulangan_Python.pdf": "Lainnya",
+        "Materi_Getaran_dan_Gelombang.pdf": "Materi_dan_Bahan_Ajar",
+        "Getaran_dan_Gelombang.pdf": "Lainnya",
+        "Materi_Makna_Tersurat.pdf": "Materi_dan_Bahan_Ajar",
+        "Makna_Tersurat.pdf": "Lainnya",
+        "Materi_Persoalan_Sosial.pdf": "Materi_dan_Bahan_Ajar",
+        "Persoalan_Sosial.pdf": "Lainnya",
+        "Pembukuan_Kas_Koperasi.pdf": "Lainnya",
+        "Daftar_Material_Renovasi.pdf": "Lainnya",
+        "Daftar.Hadir.Siswa.pdf": "Administrasi_dan_Nilai",
+    }
+    for name in expected:
+        (tmp_path / name).write_bytes(b"isi-file")
+
+    items = scanner.scan_directory(str(tmp_path))
+    by_name = {item.file_name: item for item in items}
+
+    for name, expected_category in expected.items():
+        assert by_name[name].category == expected_category, f"Salah kategori untuk {name}"

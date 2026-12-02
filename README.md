@@ -6,9 +6,11 @@
 
 ## Fitur Utama
 
-- **Kategorisasi Cerdas Berbasis Data:** Memilah file di tingkat utama folder ke 7 folder kategori berprioritas (`Administrasi_dan_Nilai`, `Soal_dan_Ujian`, `Materi_dan_Bahan_Ajar`, `Media_dan_Presentasi`, `Aplikasi_dan_Arsip`, `Dokumen_Lainnya`, dan `_Karantina_Duplikat`) **tanpa menyentuh subfolder** yang sudah ada.
+- **Mode Guru vs Mode Umum (Pengalih Profil Instan):** Pilih profil langsung dari pojok kanan atas tanpa konfigurasi rumit:
+  - **Mode Guru (Aksen Biru Fluent):** Memilah berkas di tingkat utama folder ke 7 folder kategori berprioritas untuk guru (`Administrasi_dan_Nilai`, `Soal_dan_Ujian`, `Materi_dan_Bahan_Ajar`, `Foto_dan_Gambar`, `Video_dan_Audio`, `Paket_File_ZIP`, dan `Installer_Aplikasi`) serta `_Karantina_Duplikat` **tanpa menyentuh subfolder** yang sudah ada.
+  - **Mode Umum (Aksen Oranye Terracotta):** Mengelompokkan file murni berdasarkan tipe/ekstensi ke `Dokumen`, `Presentasi`, `Spreadsheet`, `Foto_dan_Gambar`, `Video_dan_Audio`, `Paket_File_ZIP`, `Installer_Aplikasi`, serta `_Karantina_Duplikat`.
 - **Offline *Smart Rename* (`.pdf` & `.docx`):** Membaca judul/kop dokumen pada berkas bernama generik (seperti `DOC-...-WA....pdf` atau `CamScanner_....pdf`) secara lokal tanpa internet, lalu menampilkan usulan nama baru ala pratinjau dokumen dengan tombol setujui (`✓`) atau tolak (`✕`) per baris maupun massal.
-- **Deteksi Duplikat (SHA-256) & Installer Usang:** Mempertahankan file bernama paling deskriptif, mengamankan file kembar ke `_Karantina_Duplikat/`, menandai installer lama, serta menghitung estimasi ruang penyimpanan yang bisa dihemat.
+- **Deteksi Duplikat (SHA-256) & File Usang:** Memeriksa seluruh file (termasuk yang berstatus *Perlu Cek Manual*), mempertahankan file bernama paling deskriptif, mengamankan file kembar maupun file sementara/installer usang (`.tmp`, `.crdownload`, `.part`, `.exe`, `.msi`, dll.) ke `_Karantina_Duplikat/`, serta menghitung estimasi ruang penyimpanan yang bisa dihemat.
 - **Pembersihan Aman ke Tempat Sampah:** Tombol **Bersihkan Karantina ke Sampah** memindahkan file karantina melalui `send2trash` ke *Recycle Bin* / *Trash*—tidak pernah menghapus permanen.
 - **Kontrol Penuh & Pengaman Sistem:** Memblokir folder sistem kritis OS dan akar folder pengguna, mendukung pengecualian file via kotak centang, menyediakan filter tab (`Semua`, `Usulan Nama`, `Duplikat`/`Duplikat & Usang`, `Cek Manual`), dan membiarkan file yang tidak terbaca di tempat asal (*safe-skip*).
 - **1-Click Undo:** Mencatat setiap perpindahan dan perubahan nama ke riwayat lokal agar seluruh file beserta nama aslinya dapat dikembalikan kapan saja dengan menekan **Batalkan (Undo)**.

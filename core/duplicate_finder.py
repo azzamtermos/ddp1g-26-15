@@ -25,18 +25,36 @@ class DuplicateFinder:
     karantina, dan pola penanda duplikat dimuat satu kali di `__init__()` dari folder `data/`.
     """
 
+    PROFILE_RULES_MAP: dict[str, str] = {
+        "guru": "data/default_rules.json",
+        "umum": "data/general_rules.json",
+    }
+
     def __init__(
         self,
-        rules_path: str = "data/default_rules.json",
+        rules_path: str | None = None,
         text_rules_path: str = "data/text_rules.json",
+        profile: str = "guru",
     ) -> None:
         """Menginisialisasi pendeteksi duplikat dan memuat aturan JSON satu kali.
 
         Args:
-            rules_path: Alamat relatif atau absolut menuju `data/default_rules.json`.
+            rules_path: Alamat relatif atau absolut menuju file konfigurasi kategori JSON.
+                Jika `None`, otomatis memilih file aturan berdasarkan `profile`.
             text_rules_path: Alamat relatif atau absolut menuju `data/text_rules.json`.
+            profile: Profil klasifikasi aktif (`'guru'` atau `'umum'`).
         """
-        self.rules_path: Path = self._resolve_data_path(rules_path)
+        normalized_profile = (profile or "guru").strip().lower()
+        self.profile: str = (
+            normalized_profile if normalized_profile in self.PROFILE_RULES_MAP else "guru"
+        )
+        selected_rules = (
+            rules_path
+            if (rules_path is not None and str(rules_path).strip())
+            else self.PROFILE_RULES_MAP[self.profile]
+        )
+
+        self.rules_path: Path = self._resolve_data_path(selected_rules)
         self.text_rules_path: Path = self._resolve_data_path(text_rules_path)
 
         rules_data = self._load_json(
@@ -56,10 +74,19 @@ class DuplicateFinder:
         )
 
         self.quarantine_folder: str = str(
-            rules_data.get("quarantine_folder", "_Karantina_Duplikat")
+            rules_data.get("quarantine_folder")
+            or rules_data.get("duplicate_folder")
+            or "_Karantina_Duplikat"
         )
         self.obsolete_extensions: set[str] = {
             str(ext).lower() for ext in rules_data.get("obsolete_extensions", [])
+        }
+        self.temp_download_extensions: set[str] = {
+            str(ext).lower()
+            for ext in rules_data.get(
+                "temp_download_extensions",
+                [".crdownload", ".part", ".tmp", ".download", ".opdownload"],
+            )
         }
         self.default_obsolete_age_days: int = int(rules_data.get("obsolete_age_days", 30))
         self.generic_filename_patterns: list[re.Pattern[str]] = self._compile_patterns(
@@ -146,8 +173,13 @@ class DuplicateFinder:
             score -= 30
 
         cleaned_stem = stem
-        for pattern in self.duplicate_markers:
-            cleaned_stem = pattern.sub("", cleaned_stem)
+        for _ in range(5):
+            previous = cleaned_stem
+            for pattern in self.duplicate_markers:
+                cleaned_stem = pattern.sub("", cleaned_stem)
+            cleaned_stem = cleaned_stem.strip()
+            if cleaned_stem == previous:
+                break
 
         if not is_generic:
             words = self._word_pattern.findall(cleaned_stem)
@@ -184,11 +216,14 @@ class DuplicateFinder:
         if not items:
             return items
 
-        # Tahap 1: Kelompokkan item beserta indeks aslinya berdasarkan file_size (> 0)
+        # Tahap 1: Kelompokkan item berdasarkan file_size (> 0), kecualikan file unduhan sementara
         size_groups: dict[int, list[tuple[int, FilePlanItem]]] = {}
         for idx, item in enumerate(items):
-            if item.file_size > 0:
-                size_groups.setdefault(item.file_size, []).append((idx, item))
+            if item.file_size <= 0:
+                continue
+            if Path(item.source_path).suffix.lower() in self.temp_download_extensions:
+                continue
+            size_groups.setdefault(item.file_size, []).append((idx, item))
 
         candidates: list[tuple[int, FilePlanItem]] = [
             pair
@@ -290,6 +325,14 @@ class DuplicateFinder:
                     if (now - mtime) >= age_threshold_seconds:
                         item.is_obsolete_temp = True
                         item.status_label = "Installer Usang"
+                        if item.is_skipped:
+                            item.is_skipped = False
+                            item.suggested_name = None
+                            item.proposed_name = item.file_name
+                            item.category = self.quarantine_folder
+                            item.proposed_path = str(
+                                source.parent / self.quarantine_folder / item.file_name
+                            )
                 except OSError:
                     continue
 

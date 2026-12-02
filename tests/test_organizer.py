@@ -350,3 +350,323 @@ def test_undo_graceful_skip_when_file_modified_or_removed_externally(
     assert not (tmp_path / "Soal_dan_Ujian").exists()
     assert organizer.last_undo_skipped_count == 1
     assert any("1 file dilewati" in msg for msg in notes)
+
+
+def test_execute_plan_handles_permission_error_gracefully(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Memastikan PermissionError pada salah satu file ditangani aman tanpa crash."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    locked_file = tmp_path / "Nilai_Terkunci.xlsx"
+    unlocked_file = tmp_path / "Materi_Aman.pdf"
+    locked_file.write_bytes(b"excel-locked")
+    unlocked_file.write_bytes(b"pdf-ok")
+
+    orig_rename = Path.rename
+
+    def fake_rename(self: Path, target: Path) -> Path:
+        if self.name == "Nilai_Terkunci.xlsx":
+            raise PermissionError("File sedang dibuka")
+        return orig_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", fake_rename)
+
+    items = [
+        FilePlanItem(
+            source_path=str(locked_file),
+            file_name=locked_file.name,
+            proposed_name=locked_file.name,
+            file_size=12,
+            category="Administrasi_dan_Nilai",
+            proposed_path=str(
+                tmp_path / "Administrasi_dan_Nilai" / locked_file.name
+            ),
+        ),
+        FilePlanItem(
+            source_path=str(unlocked_file),
+            file_name=unlocked_file.name,
+            proposed_name=unlocked_file.name,
+            file_size=6,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(
+                tmp_path / "Materi_dan_Bahan_Ajar" / unlocked_file.name
+            ),
+        ),
+    ]
+
+    moved_count, errors = organizer.execute_plan(items)
+
+    assert moved_count == 1
+    assert len(errors) == 1
+    assert "Nilai_Terkunci.xlsx" in errors[0]
+    assert locked_file.exists()
+    assert not unlocked_file.exists()
+    assert (tmp_path / "Materi_dan_Bahan_Ajar" / unlocked_file.name).exists()
+
+    monkeypatch.setattr(Path, "rename", orig_rename)
+    restored_count, undo_errors = organizer.undo_last_operation()
+    assert restored_count == 1
+    assert undo_errors == []
+    assert unlocked_file.exists()
+
+
+def test_undo_handles_permission_error_and_retains_failed_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Memastikan transaksi gagal saat Undo tetap tersimpan di log agar dapat diulang."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    sample_file = tmp_path / "RPP_Kelas_X.pdf"
+    sample_file.write_bytes(b"rpp")
+
+    items = [
+        FilePlanItem(
+            source_path=str(sample_file),
+            file_name=sample_file.name,
+            proposed_name=sample_file.name,
+            file_size=3,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(
+                tmp_path / "Materi_dan_Bahan_Ajar" / sample_file.name
+            ),
+        )
+    ]
+
+    moved_count, errors = organizer.execute_plan(items)
+    assert moved_count == 1
+    assert errors == []
+
+    orig_rename = Path.rename
+
+    def fail_on_undo(self: Path, target: Path) -> Path:
+        raise PermissionError("Sedang dibuka di PDF viewer")
+
+    monkeypatch.setattr(Path, "rename", fail_on_undo)
+    restored_count, undo_errors = organizer.undo_last_operation()
+
+    assert restored_count == 0
+    assert len(undo_errors) == 1
+    assert "RPP_Kelas_X.pdf" in undo_errors[0]
+    assert "RPP_Kelas_X.pdf" in undo_log.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(Path, "rename", orig_rename)
+    retry_count, retry_errors = organizer.undo_last_operation()
+    assert retry_count == 1
+    assert retry_errors == []
+    assert sample_file.exists()
+
+
+def test_resolve_conflict_path_does_not_overwrite_broken_symlink(tmp_path: Path) -> None:
+    """Memastikan resolve_conflict_path menghindari broken symlink di folder tujuan."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    target_dir = tmp_path / "Materi_dan_Bahan_Ajar"
+    target_dir.mkdir()
+    broken_link = target_dir / "RPP.pdf"
+    broken_link.symlink_to(tmp_path / "hilang.pdf")
+
+    resolved = organizer.resolve_conflict_path(broken_link)
+    assert resolved == target_dir / "RPP_1.pdf"
+
+
+def test_undo_rejects_corrupted_or_empty_path_entries_safely(tmp_path: Path) -> None:
+    """Memastikan entri kosong (''), tipe rusak, atau direktori di new_path ditolak aman."""
+    import json
+
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    existing_file = tmp_path / "Tetap_Aman.pdf"
+    existing_file.write_bytes(b"jangan-pindah-ke-cwd")
+    fake_dir_as_file = tmp_path / "Folder_Bukan_File"
+    fake_dir_as_file.mkdir()
+
+    malformed_payload = {
+        "version": 2,
+        "sessions": [
+            {
+                "transactions": [
+                    "bukan-dict",
+                    {"old_path": "", "new_path": str(existing_file)},
+                    {"old_path": str(tmp_path / "Tujuan.pdf"), "new_path": "   "},
+                    {"old_path": None, "new_path": None},
+                    {"old_path": str(tmp_path / "Asal"), "new_path": str(fake_dir_as_file)},
+                ],
+                "created_dirs": None,
+            }
+        ],
+    }
+    undo_log.write_text(json.dumps(malformed_payload), encoding="utf-8")
+
+    restored_count, notes = organizer.undo_last_operation()
+
+    assert restored_count == 0
+    assert existing_file.exists()
+    assert fake_dir_as_file.is_dir()
+    assert notes
+
+
+def test_undo_stack_preserves_previous_session_on_consecutive_executes(tmp_path: Path) -> None:
+    """Memastikan eksekusi kedua tidak menimpa riwayat Undo sesi pertama (stack 2 sesi)."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    file_1 = tmp_path / "RPP_1.pdf"
+    file_2 = tmp_path / "Nilai_2.xlsx"
+    file_3 = tmp_path / "Soal_3.pdf"
+    for f in (file_1, file_2, file_3):
+        f.write_bytes(b"isi-file")
+
+    batch_1 = [
+        FilePlanItem(
+            source_path=str(file_1),
+            file_name=file_1.name,
+            proposed_name=file_1.name,
+            file_size=8,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(tmp_path / "Materi_dan_Bahan_Ajar" / file_1.name),
+        ),
+        FilePlanItem(
+            source_path=str(file_2),
+            file_name=file_2.name,
+            proposed_name=file_2.name,
+            file_size=8,
+            category="Administrasi_dan_Nilai",
+            proposed_path=str(tmp_path / "Administrasi_dan_Nilai" / file_2.name),
+        ),
+    ]
+    batch_2 = [
+        FilePlanItem(
+            source_path=str(file_3),
+            file_name=file_3.name,
+            proposed_name=file_3.name,
+            file_size=8,
+            category="Soal_dan_Ujian",
+            proposed_path=str(tmp_path / "Soal_dan_Ujian" / file_3.name),
+        )
+    ]
+
+    assert organizer.execute_plan(batch_1) == (2, [])
+    assert organizer.execute_plan(batch_2) == (1, [])
+
+    # Undo pertama hanya mengembalikan Batch 2
+    assert organizer.undo_last_operation() == (1, [])
+    assert file_3.exists()
+    assert not (tmp_path / "Soal_dan_Ujian").exists()
+    assert not file_1.exists()
+
+    # Undo kedua tetap dapat mengembalikan Batch 1
+    assert organizer.undo_last_operation() == (2, [])
+    assert file_1.exists()
+    assert file_2.exists()
+    assert not (tmp_path / "Materi_dan_Bahan_Ajar").exists()
+
+
+def test_undo_preserves_log_when_all_files_missing_e_g_usb_unplugged(tmp_path: Path) -> None:
+    """Memastikan log Undo tidak dihapus saat 0 file ditemukan (simulasi USB dicabut)."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    usb_root = tmp_path / "usb_drive"
+    usb_root.mkdir()
+    file_a = usb_root / "RPP_USB.pdf"
+    file_b = usb_root / "Soal_USB.pdf"
+    file_a.write_bytes(b"usb-a")
+    file_b.write_bytes(b"usb-b")
+
+    items = [
+        FilePlanItem(
+            source_path=str(file_a),
+            file_name=file_a.name,
+            proposed_name=file_a.name,
+            file_size=5,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(usb_root / "Materi_dan_Bahan_Ajar" / file_a.name),
+        ),
+        FilePlanItem(
+            source_path=str(file_b),
+            file_name=file_b.name,
+            proposed_name=file_b.name,
+            file_size=5,
+            category="Soal_dan_Ujian",
+            proposed_path=str(usb_root / "Soal_dan_Ujian" / file_b.name),
+        ),
+    ]
+    assert organizer.execute_plan(items) == (2, [])
+
+    # Simulasikan flashdisk dicabut dengan memindahkan folder usb_drive sementara
+    unplugged_backup = tmp_path / "usb_unplugged"
+    usb_root.rename(unplugged_backup)
+
+    restored_0, notes = organizer.undo_last_operation()
+    assert restored_0 == 0
+    assert any("perangkat" in note.lower() or "dipertahankan" in note.lower() for note in notes)
+    assert "RPP_USB.pdf" in undo_log.read_text(encoding="utf-8")
+
+    # Simulasikan flashdisk dipasang kembali -> Undo kedua berhasil penuh
+    unplugged_backup.rename(usb_root)
+    restored_all, undo_errors = organizer.undo_last_operation()
+    assert restored_all == 2
+    assert undo_errors == []
+    assert file_a.exists()
+    assert file_b.exists()
+
+
+def test_execute_plan_saves_partial_undo_log_on_unexpected_crash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Memastikan transaksi file sebelumnya tetap tersimpan di log bila terjadi crash di tengah loop."""
+    undo_log = tmp_path / "data" / "undo_history.json"
+    organizer = SafeFileOrganizer(undo_log_path=str(undo_log))
+
+    file_1 = tmp_path / "RPP_1.pdf"
+    file_2 = tmp_path / "RPP_2.pdf"
+    file_1.write_bytes(b"rpp-1")
+    file_2.write_bytes(b"rpp-2")
+
+    orig_rename = Path.rename
+
+    def crash_on_second(self: Path, target: Path) -> Path:
+        if self.name == "RPP_2.pdf":
+            raise RuntimeError("Simulasi crash mendadak")
+        return orig_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", crash_on_second)
+
+    items = [
+        FilePlanItem(
+            source_path=str(file_1),
+            file_name=file_1.name,
+            proposed_name=file_1.name,
+            file_size=5,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(tmp_path / "Materi_dan_Bahan_Ajar" / file_1.name),
+        ),
+        FilePlanItem(
+            source_path=str(file_2),
+            file_name=file_2.name,
+            proposed_name=file_2.name,
+            file_size=5,
+            category="Materi_dan_Bahan_Ajar",
+            proposed_path=str(tmp_path / "Materi_dan_Bahan_Ajar" / file_2.name),
+        ),
+    ]
+
+    with pytest.raises(RuntimeError, match="Simulasi crash mendadak"):
+        organizer.execute_plan(items)
+
+    assert not file_1.exists()
+    assert "RPP_1.pdf" in undo_log.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(Path, "rename", orig_rename)
+    restored, errors = organizer.undo_last_operation()
+    assert restored == 1
+    assert errors == []
+    assert file_1.exists()

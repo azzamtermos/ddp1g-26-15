@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   test:
-    name: Jalankan Unit Test
-    runs-on: ubuntu-latest
+    name: Jalankan Unit Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,7 +34,7 @@ jobs:
   build-linux:
     name: Build Linux (.deb amd64)
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,6 +46,12 @@ jobs:
           pip install -r requirements.txt pyinstaller
       - name: Build paket .deb
         run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION="0.4.0"
+          fi
+          export APP_VERSION
           chmod +x scripts/build_deb.sh
           ./scripts/build_deb.sh
       - name: Simpan artefak Linux
@@ -66,13 +76,21 @@ jobs:
       - name: Build executable Windows
         shell: pwsh
         run: |
+          foreach ($ruleFile in @("data\default_rules.json", "data\general_rules.json", "data\text_rules.json")) {
+            if (-not (Test-Path $ruleFile)) {
+              throw "File aturan wajib tidak ditemukan: $ruleFile"
+            }
+          }
           pyinstaller --noconfirm --onedir --noconsole --name rapihin-aja `
             --icon="assets\icon.ico" `
-            --add-data "data;data" `
+            --add-data "data\default_rules.json;data" `
+            --add-data "data\general_rules.json;data" `
+            --add-data "data\text_rules.json;data" `
             --add-data "ui\styles.qss;ui" `
             --add-data "assets;assets" `
             main.py
-          Compress-Archive -Path "dist\rapihin-aja" -DestinationPath "dist\rapihin-aja-windows-x64.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "dist\rapihin-aja" -DestinationPath "dist\rapihin-aja-windows-x64.zip" -Force
       - name: Simpan artefak Windows
         uses: actions/upload-artifact@v4
         with:
@@ -94,12 +112,31 @@ jobs:
           pip install -r requirements.txt pyinstaller pillow
       - name: Build aplikasi macOS (.app)
         run: |
+          for rule_file in data/default_rules.json data/general_rules.json data/text_rules.json; do
+            if [[ ! -f "$rule_file" ]]; then
+              echo "Error: file aturan wajib tidak ditemukan: $rule_file"
+              exit 1
+            fi
+          done
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION="0.4.0"
+          fi
           pyinstaller --noconfirm --onedir --windowed --name "Rapihin Aja" \
+            --osx-bundle-identifier "com.rapihinaja.app" \
             --icon="assets/icon.png" \
-            --add-data "data:data" \
+            --add-data "data/default_rules.json:data" \
+            --add-data "data/general_rules.json:data" \
+            --add-data "data/text_rules.json:data" \
             --add-data "ui/styles.qss:ui" \
             --add-data "assets:assets" \
             main.py
+          PLIST_PATH="dist/Rapihin Aja.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleShortVersionString" "$PLIST_PATH" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $APP_VERSION" "$PLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleVersion" "$PLIST_PATH" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $APP_VERSION" "$PLIST_PATH"
           ditto -c -k --keepParent "dist/Rapihin Aja.app" "dist/rapihin-aja-macos-arm64.zip"
       - name: Simpan artefak macOS
         uses: actions/upload-artifact@v4

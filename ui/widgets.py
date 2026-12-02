@@ -140,6 +140,14 @@ class FluentCheckBox(QCheckBox):
         self.setFixedSize(20, 20)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._accent_color: str = "#0067C0"
+        self._accent_hover_color: str = "#005A9E"
+
+    def set_accent_palette(self, color: str, hover_color: str) -> None:
+        """Memperbarui warna aksen centang agar mengikuti tema mode aktif."""
+        self._accent_color = color
+        self._accent_hover_color = hover_color
+        self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """Mengembalikan ukuran tetap kotak checkbox agar posisi di sel tepat di tengah."""
@@ -164,7 +172,11 @@ class FluentCheckBox(QCheckBox):
             fill_color = QColor("#94A3B8") if is_checked else QColor("#E2E8F0")
             border_color = QColor("#94A3B8") if is_checked else QColor("#CBD5E1")
         elif is_checked:
-            fill_color = QColor("#005A9E") if is_hovered else QColor("#0067C0")
+            fill_color = (
+                QColor(self._accent_hover_color)
+                if is_hovered
+                else QColor(self._accent_color)
+            )
             border_color = fill_color
         else:
             fill_color = QColor("#FFFFFF")
@@ -194,6 +206,73 @@ class FluentCheckBox(QCheckBox):
         painter.end()
 
 
+class ModeSwitcherWidget(QFrame):
+    """Segmented toggle kompak untuk berpindah antara Mode Guru dan Mode Umum."""
+
+    mode_changed = pyqtSignal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """Menginisialisasi dua tombol segmen dengan default aktif Mode Guru."""
+        super().__init__(parent)
+        self.setObjectName("ModeSwitcher")
+        self.setProperty("appMode", "guru")
+        self._current_mode: str = "guru"
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+
+        self.guru_button = QPushButton("Mode Guru", self)
+        self.guru_button.setObjectName("ModeSegmentButton")
+        self.guru_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.guru_button.setProperty("active", True)
+        self.guru_button.setProperty("appMode", "guru")
+        self.guru_button.setToolTip(
+            "Kelompokkan otomatis dokumen sekolah (RPP, soal, nilai, administrasi)"
+        )
+        self.guru_button.clicked.connect(lambda: self.set_mode("guru", emit_signal=True))
+
+        self.umum_button = QPushButton("Mode Umum", self)
+        self.umum_button.setObjectName("ModeSegmentButton")
+        self.umum_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.umum_button.setProperty("active", False)
+        self.umum_button.setProperty("appMode", "guru")
+        self.umum_button.setToolTip(
+            "Kelompokkan file berdasarkan jenis berkas (Dokumen, Presentasi, Spreadsheet, Media, Arsip)"
+        )
+        self.umum_button.clicked.connect(lambda: self.set_mode("umum", emit_signal=True))
+
+        layout.addWidget(self.guru_button)
+        layout.addWidget(self.umum_button)
+
+    def current_mode(self) -> str:
+        """Mengembalikan kunci mode yang sedang aktif (`'guru'` atau `'umum'`)."""
+        return self._current_mode
+
+    def set_mode(self, mode: str, emit_signal: bool = False) -> None:
+        """Mengubah mode aktif pada segmented toggle dan menyegarkan gaya QSS-nya."""
+        normalized = "umum" if str(mode).strip().lower() == "umum" else "guru"
+        changed = normalized != self._current_mode
+        self._current_mode = normalized
+
+        self.setProperty("appMode", normalized)
+        self.guru_button.setProperty("active", normalized == "guru")
+        self.guru_button.setProperty("appMode", normalized)
+        self.umum_button.setProperty("active", normalized == "umum")
+        self.umum_button.setProperty("appMode", normalized)
+
+        for widget in (self, self.guru_button, self.umum_button):
+            _repolish_widget(widget)
+
+        if emit_signal and changed:
+            self.mode_changed.emit(normalized)
+
+    def set_controls_enabled(self, enabled: bool) -> None:
+        """Mengatur status aktif tombol pengalih mode saat proses background berjalan."""
+        self.guru_button.setEnabled(enabled)
+        self.umum_button.setEnabled(enabled)
+
+
 class CollapsibleDropZoneWidget(QFrame):
     """Area input folder adaptif dengan mode Hero (Welcome) dan Toolbar Kompak (Active).
 
@@ -210,6 +289,7 @@ class CollapsibleDropZoneWidget(QFrame):
         self.setAcceptDrops(True)
         self.setProperty("dragActive", False)
         self.setProperty("compact", False)
+        self.setProperty("appMode", "guru")
         self._is_compact: bool = False
 
         main_layout = QVBoxLayout(self)
@@ -241,6 +321,8 @@ class CollapsibleDropZoneWidget(QFrame):
         browse_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.browse_button = QPushButton("Pilih Folder Berantakan", self.hero_container)
+        self.browse_button.setObjectName("PrimaryButton")
+        self.browse_button.setProperty("appMode", "guru")
         self.browse_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_button.clicked.connect(self._on_browse_clicked)
         browse_row.addWidget(self.browse_button)
@@ -266,6 +348,7 @@ class CollapsibleDropZoneWidget(QFrame):
 
         self.active_folder_badge = QLabel("Folder Aktif", self.compact_container)
         self.active_folder_badge.setObjectName("ActiveFolderBadge")
+        self.active_folder_badge.setProperty("appMode", "guru")
 
         self.selected_folder_label = ElidedLabel(
             "Belum ada folder yang dipilih",
@@ -328,6 +411,12 @@ class CollapsibleDropZoneWidget(QFrame):
         self.browse_button.setEnabled(enabled)
         self.change_folder_button.setEnabled(enabled)
         self.setAcceptDrops(enabled)
+
+    def set_accent_mode(self, mode: str) -> None:
+        """Memperbarui warna aksen tombol browse, badge folder aktif, dan sorotan drag."""
+        for widget in (self, self.browse_button, self.active_folder_badge):
+            widget.setProperty("appMode", mode)
+            _repolish_widget(widget)
 
     def _on_browse_clicked(self) -> None:
         """Membuka dialog pemilihan folder dan memancarkan sinyal jika folder dipilih."""
@@ -416,6 +505,7 @@ class FluentProgressStrip(QWidget):
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setObjectName("FluentProgressBar")
+        self.progress_bar.setProperty("appMode", "guru")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setFixedHeight(4)
@@ -425,6 +515,11 @@ class FluentProgressStrip(QWidget):
         layout.addWidget(self.progress_bar)
 
         self.setVisible(False)
+
+    def set_accent_mode(self, mode: str) -> None:
+        """Memperbarui warna aksen bar progres mengikuti tema mode aktif."""
+        self.progress_bar.setProperty("appMode", mode)
+        _repolish_widget(self.progress_bar)
 
     def start_progress(self, message: str, percent: int = 0) -> None:
         """Menampilkan strip progres di awal pemindaian atau eksekusi."""
@@ -480,12 +575,19 @@ class FilterBarWidget(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(tooltip)
             btn.setProperty("active", mode == "all")
+            btn.setProperty("appMode", "guru")
             btn.clicked.connect(lambda _checked=False, m=mode: self.set_active_filter(m, True))
             self._buttons[mode] = btn
             self._base_labels[mode] = label
             layout.addWidget(btn)
 
         layout.addStretch(1)
+
+    def set_accent_mode(self, mode: str) -> None:
+        """Memperbarui warna aksen tab filter yang aktif sesuai mode aplikasi."""
+        for btn in self._buttons.values():
+            btn.setProperty("appMode", mode)
+            _repolish_widget(btn)
 
     def active_filter(self) -> str:
         """Mengembalikan kunci mode filter yang sedang aktif saat ini."""
@@ -519,7 +621,11 @@ class FilterBarWidget(QWidget):
         }
         for key, btn in self._buttons.items():
             count = counts[key]
-            label = "Duplikat & Usang" if key == "duplicate" and obsolete > 0 else self._base_labels[key]
+            label = (
+                "Duplikat && Usang"
+                if key == "duplicate" and obsolete > 0
+                else self._base_labels[key]
+            )
             btn.setText(f"{label} ({count})")
             if key != "all":
                 btn.setEnabled(count > 0)
@@ -653,6 +759,8 @@ class PreviewTableWidget(QTableWidget):
             tuple[QWidget, ElidedLabel, ElidedLabel, QPushButton, QPushButton],
         ] = {}
         self._current_filter_mode: str = "all"
+        self._accent_mode: str = "guru"
+        self.setProperty("appMode", "guru")
 
         vertical_header = self.verticalHeader()
         if vertical_header is not None:
@@ -671,6 +779,21 @@ class PreviewTableWidget(QTableWidget):
             horizontal_header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
             horizontal_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(3, 176)
+
+    def _accent_colors(self) -> tuple[str, str]:
+        """Mengembalikan pasangan (accent, hover) untuk checkbox sesuai mode aktif."""
+        if self._accent_mode == "umum":
+            return ("#C2410C", "#9A3412")
+        return ("#0067C0", "#005A9E")
+
+    def set_accent_mode(self, mode: str) -> None:
+        """Memperbarui warna aksen tabel dan seluruh checkbox sesuai mode aplikasi."""
+        self._accent_mode = "umum" if mode == "umum" else "guru"
+        self.setProperty("appMode", self._accent_mode)
+        _repolish_widget(self)
+        accent, hover = self._accent_colors()
+        for checkbox in self._row_checkboxes:
+            checkbox.set_accent_palette(accent, hover)
 
     @staticmethod
     def _is_rename_eligible(item: FilePlanItem) -> bool:
@@ -722,6 +845,7 @@ class PreviewTableWidget(QTableWidget):
             cb_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             checkbox = FluentCheckBox(cb_container)
+            checkbox.set_accent_palette(*self._accent_colors())
             if item.is_skipped:
                 checkbox.setChecked(False)
                 checkbox.setEnabled(False)
@@ -851,7 +975,7 @@ class PreviewTableWidget(QTableWidget):
                 status_text = item.status_label or "File Duplikat"
                 status_variant = "warning"
                 status_tooltip = (
-                    "File kembar (isi identik SHA-256) yang akan diamankan ke _Karantina_Duplikat."
+                    "File kembar (isi sama persis) yang akan diamankan ke _Karantina_Duplikat."
                 )
             else:
                 status_text = item.status_label or "Siap Dirapikan"
@@ -890,10 +1014,6 @@ class PreviewTableWidget(QTableWidget):
         orig_label.setProperty("approved", approved)
         sugg_label.setProperty("approved", approved)
 
-        sugg_font = sugg_label.font()
-        sugg_font.setStrikeOut(not approved)
-        sugg_label.setFont(sugg_font)
-
         accept_btn.setProperty("active", approved)
         reject_btn.setProperty("active", not approved)
         container.setProperty("renameHighlighted", approved)
@@ -908,6 +1028,10 @@ class PreviewTableWidget(QTableWidget):
 
         for widget in (container, cb_container, orig_label, sugg_label, accept_btn, reject_btn):
             _repolish_widget(widget)
+
+        sugg_font = sugg_label.font()
+        sugg_font.setStrikeOut(not approved)
+        sugg_label.setFont(sugg_font)
 
         orig_label.update_elision()
         sugg_label.update_elision()

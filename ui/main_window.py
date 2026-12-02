@@ -8,8 +8,8 @@ persetujuan rename (`RenameBannerWidget`), dan tabel pratinjau (`PreviewTableWid
 
 from typing import Any
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt, QThread
+from PyQt6.QtGui import QCloseEvent, QIcon
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -31,14 +31,27 @@ from ui.widgets import (
     EmptyStateWidget,
     FilterBarWidget,
     FluentProgressStrip,
+    ModeSwitcherWidget,
     PreviewTableWidget,
     RenameBannerWidget,
+    _repolish_widget,
 )
 from ui.worker import OrganizeWorker, ScanWorker
 
 
 class MainWindow(QMainWindow):
     """Jendela utama aplikasi Rapihin Aja dengan progresif disclosure Welcome dan Active."""
+
+    MODE_SUBTITLES: dict[str, str] = {
+        "guru": (
+            "Mode Guru: Pilah otomatis RPP, soal, nilai, dan administrasi sekolah "
+            "— aman dibatalkan 1 klik."
+        ),
+        "umum": (
+            "Mode Umum: Rapikan folder berdasarkan jenis file "
+            "(Dokumen, Presentasi, Spreadsheet, Media, Arsip) — aman dibatalkan 1 klik."
+        ),
+    }
 
     def __init__(self) -> None:
         """Menginisialisasi tata letak antarmuka, sinyal, dan status awal Welcome State."""
@@ -51,6 +64,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
 
         self.current_folder: str = ""
+        self.current_mode: str = "guru"
         self.current_items: list[FilePlanItem] = []
         self._last_wasted_space_info: dict[str, Any] = {}
         self._last_organize_summary: dict[str, int] = {}
@@ -60,35 +74,48 @@ class MainWindow(QMainWindow):
 
         self._setup_ui()
         self._connect_signals()
+        self._apply_mode_theme(self.current_mode)
         self._set_workspace_active(False)
 
     def _setup_ui(self) -> None:
         """Menyusun komponen visual utama dengan margin lega dan hierarki fokus bersih."""
         central_widget = QWidget(self)
         central_widget.setObjectName("CentralWidget")
+        central_widget.setProperty("appMode", "guru")
+        self._central_widget = central_widget
         self.setCentralWidget(central_widget)
 
         main_layout = QVBoxLayout(central_widget)
         main_layout.setContentsMargins(24, 20, 24, 20)
         main_layout.setSpacing(12)
 
-        # 1. Header Judul Aplikasi
+        # 1. Header Judul Aplikasi + Pemilih Mode di Pojok Kanan Atas
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 2)
+        header_row.setSpacing(12)
+
         header_layout = QVBoxLayout()
-        header_layout.setContentsMargins(0, 0, 0, 2)
+        header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(3)
 
         self.title_label = QLabel("Rapihin Aja", self)
         self.title_label.setObjectName("AppTitleLabel")
 
-        self.subtitle_label = QLabel(
-            "Rapikan folder berantakan, amankan file kembar ke karantina, dan batalkan kapan saja dengan 1 klik.",
-            self,
-        )
+        self.subtitle_label = QLabel(self.MODE_SUBTITLES["guru"], self)
         self.subtitle_label.setObjectName("AppSubtitleLabel")
+        self.subtitle_label.setWordWrap(True)
 
         header_layout.addWidget(self.title_label)
         header_layout.addWidget(self.subtitle_label)
-        main_layout.addLayout(header_layout)
+
+        self.mode_switcher = ModeSwitcherWidget(self)
+
+        header_row.addLayout(header_layout, stretch=1)
+        header_row.addWidget(
+            self.mode_switcher,
+            alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight,
+        )
+        main_layout.addLayout(header_row)
 
         # Spacer Welcome Atas (aktif hanya saat Welcome State)
         self.welcome_top_spacer = QWidget(self)
@@ -170,6 +197,8 @@ class MainWindow(QMainWindow):
         self.empty_quarantine_button.setEnabled(False)
 
         self.organize_button = QPushButton("Rapikan Sekarang", self)
+        self.organize_button.setObjectName("PrimaryButton")
+        self.organize_button.setProperty("appMode", "guru")
         self.organize_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.organize_button.setEnabled(False)
 
@@ -183,6 +212,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         """Menghubungkan sinyal dari widget dan tombol ke slot penangan di MainWindow."""
+        self.mode_switcher.mode_changed.connect(self._on_mode_changed)
         self.drop_zone.folder_selected.connect(self._on_folder_selected)
         self.filter_bar.filter_changed.connect(self.preview_table.set_filter_mode)
         self.rename_banner.accept_all_clicked.connect(
@@ -278,6 +308,43 @@ class MainWindow(QMainWindow):
 
         self.summary_info_label.setText("  •  ".join(parts))
 
+    @staticmethod
+    def _is_worker_running(worker: QThread | None) -> bool:
+        """Memeriksa status aktif QThread secara aman terhadap objek yang sudah dihapus."""
+        if worker is None:
+            return False
+        try:
+            return worker.isRunning()
+        except RuntimeError:
+            return False
+
+    def _apply_mode_theme(self, mode: str) -> None:
+        """Menyelaraskan palet aksen (Biru Fluent Guru / Oranye Terracotta Umum) dan subjudul di seluruh UI."""
+        normalized = "umum" if mode == "umum" else "guru"
+        self.subtitle_label.setText(self.MODE_SUBTITLES[normalized])
+        self._central_widget.setProperty("appMode", normalized)
+        self.organize_button.setProperty("appMode", normalized)
+        _repolish_widget(self._central_widget)
+        _repolish_widget(self.organize_button)
+
+        self.drop_zone.set_accent_mode(normalized)
+        self.progress_strip.set_accent_mode(normalized)
+        self.filter_bar.set_accent_mode(normalized)
+        self.preview_table.set_accent_mode(normalized)
+
+    def _on_mode_changed(self, mode: str) -> None:
+        """Mengganti profil aktif dan memindai ulang otomatis jika sudah ada folder terpilih."""
+        if self._is_busy:
+            self.mode_switcher.set_mode(self.current_mode, emit_signal=False)
+            return
+
+        normalized = "umum" if mode == "umum" else "guru"
+        self.current_mode = normalized
+        self._apply_mode_theme(normalized)
+
+        if self.current_folder:
+            self.start_scan()
+
     def _sync_organize_button_state(self) -> None:
         """Menyelaraskan teks penghitung (N) dan status tombol eksekusi lintas semua tab."""
         selected_count = len(self.preview_table.get_selected_items())
@@ -286,9 +353,7 @@ class MainWindow(QMainWindow):
         else:
             self.organize_button.setText("Rapikan Sekarang")
 
-        scan_busy = self.scan_worker is not None and self.scan_worker.isRunning()
-        org_busy = self.organize_worker is not None and self.organize_worker.isRunning()
-        if self._is_busy or scan_busy or org_busy:
+        if self._is_busy:
             self.organize_button.setEnabled(False)
             return
         self.organize_button.setEnabled(selected_count > 0)
@@ -296,6 +361,7 @@ class MainWindow(QMainWindow):
     def _set_controls_busy(self, busy: bool) -> None:
         """Mengatur status aktif/nonaktif kontrol selama proses di latar belakang berjalan."""
         self._is_busy = busy
+        self.mode_switcher.set_controls_enabled(not busy)
         self.drop_zone.set_controls_enabled(not busy)
         self.refresh_button.setEnabled(not busy and bool(self.current_folder))
         self.undo_button.setEnabled(not busy)
@@ -307,7 +373,11 @@ class MainWindow(QMainWindow):
         """Memulai ScanWorker di latar belakang untuk memeriksa folder yang sedang aktif."""
         if not self.current_folder:
             return
-        if self.scan_worker is not None and self.scan_worker.isRunning():
+        if (
+            self._is_busy
+            or self._is_worker_running(self.scan_worker)
+            or self._is_worker_running(self.organize_worker)
+        ):
             return
 
         self.rename_banner.setVisible(False)
@@ -315,11 +385,28 @@ class MainWindow(QMainWindow):
         self._set_controls_busy(True)
         self.progress_strip.start_progress("Sedang memeriksa isi folder...", 0)
 
-        self.scan_worker = ScanWorker(folder_path=self.current_folder, parent=self)
-        self.scan_worker.progress_updated.connect(self._on_worker_progress)
-        self.scan_worker.scan_finished.connect(self._on_scan_finished)
-        self.scan_worker.error_occurred.connect(self._on_worker_error)
-        self.scan_worker.start()
+        worker = ScanWorker(
+            folder_path=self.current_folder,
+            profile=self.current_mode,
+            parent=self,
+        )
+        self.scan_worker = worker
+        worker.progress_updated.connect(self._on_worker_progress)
+        worker.scan_finished.connect(self._on_scan_finished)
+        worker.error_occurred.connect(self._on_worker_error)
+        worker.finished.connect(lambda w=worker: self._on_scan_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_scan_worker_finished(self, worker: ScanWorker) -> None:
+        """Membersihkan referensi ScanWorker setelah thread benar-benar selesai."""
+        if self.scan_worker is worker:
+            self.scan_worker = None
+
+    def _on_organize_worker_finished(self, worker: OrganizeWorker) -> None:
+        """Membersihkan referensi OrganizeWorker setelah thread benar-benar selesai."""
+        if self.organize_worker is worker:
+            self.organize_worker = None
 
     def _on_worker_progress(self, percent: int, message: str) -> None:
         """Memperbarui strip progres kontekstual secara langsung selama worker berjalan."""
@@ -358,7 +445,11 @@ class MainWindow(QMainWindow):
         selected_items = self.preview_table.get_selected_items()
         if not selected_items:
             return
-        if self.organize_worker is not None and self.organize_worker.isRunning():
+        if (
+            self._is_busy
+            or self._is_worker_running(self.organize_worker)
+            or self._is_worker_running(self.scan_worker)
+        ):
             return
 
         planned_duplicates = sum(1 for item in selected_items if item.is_duplicate)
@@ -382,16 +473,19 @@ class MainWindow(QMainWindow):
 
         self._set_controls_busy(True)
         self.progress_strip.start_progress("Sedang merapikan file...", 0)
-        self.organize_worker = OrganizeWorker(
+        worker = OrganizeWorker(
             mode="organize",
             items=selected_items,
             base_folder_path=self.current_folder,
             parent=self,
         )
-        self.organize_worker.progress_updated.connect(self._on_worker_progress)
-        self.organize_worker.operation_finished.connect(self._on_organize_finished)
-        self.organize_worker.error_occurred.connect(self._on_worker_error)
-        self.organize_worker.start()
+        self.organize_worker = worker
+        worker.progress_updated.connect(self._on_worker_progress)
+        worker.operation_finished.connect(self._on_organize_finished)
+        worker.error_occurred.connect(self._on_worker_error)
+        worker.finished.connect(lambda w=worker: self._on_organize_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _on_organize_finished(self, success_count: int, errors: list[str]) -> None:
         """Menampilkan dialog ringkasan hasil yang menenangkan lalu memeriksa ulang isi folder."""
@@ -438,26 +532,38 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Perapian Selesai dengan Catatan", msg)
 
         if self.current_folder:
+            if self._is_worker_running(self.organize_worker):
+                assert self.organize_worker is not None
+                self.organize_worker.wait(2000)
+            if not self._is_worker_running(self.organize_worker):
+                self.organize_worker = None
             self.start_scan()
 
     def start_undo(self) -> None:
         """Memulai OrganizeWorker dalam mode 'undo' untuk memulihkan transaksi terakhir."""
-        if self.organize_worker is not None and self.organize_worker.isRunning():
+        if (
+            self._is_busy
+            or self._is_worker_running(self.organize_worker)
+            or self._is_worker_running(self.scan_worker)
+        ):
             return
 
         self._set_controls_busy(True)
         self.progress_strip.start_progress(
             "Sedang mengembalikan file ke lokasi dan nama aslinya...", 20
         )
-        self.organize_worker = OrganizeWorker(
+        worker = OrganizeWorker(
             mode="undo",
             base_folder_path=self.current_folder,
             parent=self,
         )
-        self.organize_worker.progress_updated.connect(self._on_worker_progress)
-        self.organize_worker.operation_finished.connect(self._on_undo_finished)
-        self.organize_worker.error_occurred.connect(self._on_worker_error)
-        self.organize_worker.start()
+        self.organize_worker = worker
+        worker.progress_updated.connect(self._on_worker_progress)
+        worker.operation_finished.connect(self._on_undo_finished)
+        worker.error_occurred.connect(self._on_worker_error)
+        worker.finished.connect(lambda w=worker: self._on_organize_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _on_undo_finished(self, restored_count: int, errors: list[str]) -> None:
         """Menampilkan hasil pembatalan dengan bahasa tenang serta menangani catatan skip."""
@@ -486,13 +592,22 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Informasi Pembatalan", info_text)
 
         if self.current_folder:
+            if self._is_worker_running(self.organize_worker):
+                assert self.organize_worker is not None
+                self.organize_worker.wait(2000)
+            if not self._is_worker_running(self.organize_worker):
+                self.organize_worker = None
             self.start_scan()
 
     def start_empty_quarantine(self) -> None:
         """Memindahkan isi folder _Karantina_Duplikat ke Tempat Sampah setelah konfirmasi."""
         if not self.current_folder:
             return
-        if self.organize_worker is not None and self.organize_worker.isRunning():
+        if (
+            self._is_busy
+            or self._is_worker_running(self.organize_worker)
+            or self._is_worker_running(self.scan_worker)
+        ):
             return
 
         reply = QMessageBox.question(
@@ -510,15 +625,18 @@ class MainWindow(QMainWindow):
         self.progress_strip.start_progress(
             "Sedang memindahkan file karantina ke Tempat Sampah...", 20
         )
-        self.organize_worker = OrganizeWorker(
+        worker = OrganizeWorker(
             mode="empty_quarantine",
             base_folder_path=self.current_folder,
             parent=self,
         )
-        self.organize_worker.progress_updated.connect(self._on_worker_progress)
-        self.organize_worker.operation_finished.connect(self._on_empty_quarantine_finished)
-        self.organize_worker.error_occurred.connect(self._on_worker_error)
-        self.organize_worker.start()
+        self.organize_worker = worker
+        worker.progress_updated.connect(self._on_worker_progress)
+        worker.operation_finished.connect(self._on_empty_quarantine_finished)
+        worker.error_occurred.connect(self._on_worker_error)
+        worker.finished.connect(lambda w=worker: self._on_organize_worker_finished(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _on_empty_quarantine_finished(self, trashed_count: int, errors: list[str]) -> None:
         """Menampilkan hasil pembersihan folder karantina ke pengguna."""
@@ -549,3 +667,13 @@ class MainWindow(QMainWindow):
         if self.current_folder and not self.current_items:
             self.summary_info_label.setText("Pemeriksaan folder belum dapat diselesaikan.")
         QMessageBox.warning(self, "Proses Belum Dapat Dilanjutkan", error_message)
+
+    def closeEvent(self, a0: QCloseEvent | None) -> None:  # noqa: N802
+        """Menunggu thread pekerja selesai dengan aman sebelum jendela ditutup."""
+        for worker in (self.scan_worker, self.organize_worker):
+            if self._is_worker_running(worker):
+                assert worker is not None
+                worker.wait()
+        if a0 is not None:
+            a0.accept()
+        super().closeEvent(a0)

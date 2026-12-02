@@ -76,6 +76,60 @@ QLabel#ActiveFolderBadge {
     font-weight: 600;
 }
 
+QLabel#ActiveFolderBadge[appMode="umum"] {
+    background-color: #FFF7ED;
+    color: #C2410C;
+    border: 1px solid #FDBA74;
+}
+
+/* Segmented Mode Switcher (Mode Guru | Mode Umum) */
+QFrame#ModeSwitcher {
+    background-color: #E2E8F0;
+    border: 1px solid #CBD5E1;
+    border-radius: 9px;
+}
+
+QPushButton#ModeSegmentButton {
+    background-color: transparent;
+    color: #475569;
+    border: none;
+    border-radius: 7px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#ModeSegmentButton:hover {
+    background-color: #F1F5F9;
+    color: #18181B;
+    border: none;
+}
+
+QPushButton#ModeSegmentButton[active="true"] {
+    background-color: #FFFFFF;
+    color: #0067C0;
+    border: 1px solid #CBD5E1;
+    font-weight: 600;
+}
+
+QPushButton#ModeSegmentButton[active="true"]:hover {
+    background-color: #FFFFFF;
+    color: #005A9E;
+    border-color: #94A3B8;
+}
+
+QPushButton#ModeSegmentButton[active="true"][appMode="umum"] {
+    color: #C2410C;
+}
+
+QPushButton#ModeSegmentButton[active="true"][appMode="umum"]:hover {
+    color: #9A3412;
+}
+
+QPushButton#ModeSegmentButton:disabled {
+    color: #94A3B8;
+}
+
 QLabel#SelectedFolderLabel {
     color: #18181B;
     font-size: 13px;
@@ -112,6 +166,11 @@ QFrame#DropZone[dragActive="true"] {
     border: 2px dashed #0067C0;
 }
 
+QFrame#DropZone[dragActive="true"][appMode="umum"] {
+    background-color: #FFF7ED;
+    border: 2px dashed #C2410C;
+}
+
 /* Strip Progres Fluent (Kontekstual Saat Proses Berjalan) */
 QWidget#ProgressStrip {
     background-color: transparent;
@@ -128,6 +187,10 @@ QProgressBar#FluentProgressBar {
 QProgressBar#FluentProgressBar::chunk {
     background-color: #0067C0;
     border-radius: 2px;
+}
+
+QProgressBar#FluentProgressBar[appMode="umum"]::chunk {
+    background-color: #C2410C;
 }
 
 /* Kartu Ringkasan Dinamis */
@@ -158,6 +221,48 @@ QPushButton:pressed {
 }
 
 QPushButton:disabled {
+    background-color: #E2E8F0;
+    color: #94A3B8;
+    border-color: #E2E8F0;
+}
+
+QPushButton#PrimaryButton {
+    background-color: #0067C0;
+    color: #FFFFFF;
+    border: 1px solid #005A9E;
+}
+
+QPushButton#PrimaryButton:hover {
+    background-color: #005A9E;
+    border-color: #004578;
+}
+
+QPushButton#PrimaryButton:pressed {
+    background-color: #004578;
+}
+
+QPushButton#PrimaryButton:disabled {
+    background-color: #E2E8F0;
+    color: #94A3B8;
+    border-color: #E2E8F0;
+}
+
+QPushButton#PrimaryButton[appMode="umum"] {
+    background-color: #C2410C;
+    color: #FFFFFF;
+    border: 1px solid #9A3412;
+}
+
+QPushButton#PrimaryButton[appMode="umum"]:hover {
+    background-color: #9A3412;
+    border-color: #7C2D12;
+}
+
+QPushButton#PrimaryButton[appMode="umum"]:pressed {
+    background-color: #7C2D12;
+}
+
+QPushButton#PrimaryButton[appMode="umum"]:disabled {
     background-color: #E2E8F0;
     color: #94A3B8;
     border-color: #E2E8F0;
@@ -254,6 +359,14 @@ QPushButton#FilterTabButton[active="true"]:hover {
     background-color: #FFFFFF;
     color: #005A9E;
     border-color: #94A3B8;
+}
+
+QPushButton#FilterTabButton[active="true"][appMode="umum"] {
+    color: #C2410C;
+}
+
+QPushButton#FilterTabButton[active="true"][appMode="umum"]:hover {
+    color: #9A3412;
 }
 
 QPushButton#FilterTabButton:disabled {
@@ -359,6 +472,15 @@ QTableWidget::item {
 
 QTableWidget::item:selected {
     background-color: #EFF6FF;
+    color: #18181B;
+}
+
+QTableWidget[appMode="umum"] {
+    selection-background-color: #FFF7ED;
+}
+
+QTableWidget[appMode="umum"]::item:selected {
+    background-color: #FFF7ED;
     color: #18181B;
 }
 

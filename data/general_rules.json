@@ -1,0 +1,142 @@
+{
+  "quarantine_folder": "_Karantina_Duplikat",
+  "duplicate_folder": "_Karantina_Duplikat",
+  "default_category": "Lainnya",
+  "obsolete_extensions": [
+    ".exe",
+    ".msi",
+    ".dmg",
+    ".pkg",
+    ".deb",
+    ".rpm",
+    ".apk",
+    ".appimage",
+    ".tmp",
+    ".crdownload",
+    ".part",
+    ".download",
+    ".opdownload"
+  ],
+  "obsolete_age_days": 30,
+  "temp_download_extensions": [
+    ".crdownload",
+    ".part",
+    ".tmp",
+    ".download",
+    ".opdownload"
+  ],
+  "ignored_prefixes": [
+    ".",
+    "~$"
+  ],
+  "ignored_system_files": [
+    "desktop.ini",
+    "thumbs.db",
+    "ehthumbs.db",
+    "ehthumbs_vista.db",
+    "icon\r"
+  ],
+  "ignored_extensions": [
+    ".lnk",
+    ".url",
+    ".desktop",
+    ".webloc"
+  ],
+  "categories": {
+    "Dokumen": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".txt",
+        ".rtf",
+        ".odt",
+        ".md"
+      ]
+    },
+    "Presentasi": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".ppt",
+        ".pptx",
+        ".odp",
+        ".key"
+      ]
+    },
+    "Spreadsheet": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".xls",
+        ".xlsx",
+        ".xlsm",
+        ".csv",
+        ".ods"
+      ]
+    },
+    "Foto_dan_Gambar": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".webp",
+        ".heic",
+        ".gif",
+        ".bmp",
+        ".svg",
+        ".ico",
+        ".tiff"
+      ]
+    },
+    "Video_dan_Audio": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".mp4",
+        ".mkv",
+        ".avi",
+        ".mov",
+        ".webm",
+        ".mp3",
+        ".wav",
+        ".m4a",
+        ".flac",
+        ".ogg",
+        ".aac"
+      ]
+    },
+    "Paket_File_ZIP": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".zip",
+        ".rar",
+        ".7z",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".iso"
+      ]
+    },
+    "Installer_Aplikasi": {
+      "exact_keywords": [],
+      "partial_keywords": [],
+      "extensions": [
+        ".exe",
+        ".msi",
+        ".dmg",
+        ".pkg",
+        ".deb",
+        ".rpm",
+        ".apk",
+        ".appimage"
+      ]
+    }
+  }
+}

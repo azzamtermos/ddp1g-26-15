@@ -35,3 +35,6 @@ dist/
 *.deb
 *.spec
 deb_staging/
+
+# Private Document
+Materi_Kuliah/

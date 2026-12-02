@@ -1,5 +1,6 @@
 PyQt6>=6.6.0
 Send2Trash>=1.8.2
+pywin32>=306; sys_platform == "win32"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 pypdf>=4.0.0
-python-dotenv>=1.0.1
 pytest>=8.0.0

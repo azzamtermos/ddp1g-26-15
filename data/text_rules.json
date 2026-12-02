@@ -1,7 +1,7 @@
 {
   "generic_filename_patterns": [
     "^doc[-_]?\\d+.*$",
-    "wa\\d{3,}",
+    "(?:^|[-_\\s])wa\\d{3,}",
     "^whatsapp[\\s_-]+(image|video|audio|document).*$",
     "^img[_-]?\\d+.*$",
     "^scan([\\s_-]*\\d+)*$",
@@ -57,11 +57,15 @@
     "^\\s*(nomor|no|lampiran|lamp|perihal|hal)\\s*:"
   ],
   "duplicate_markers": [
-    "\\(\\d+\\)$",
-    "[\\s_-]+copy(\\s*\\d*)?$",
-    "[\\s_-]+salinan(\\s*\\d*)?$",
-    "[\\s_-]+duplikat(\\s*\\d*)?$",
-    "^copy\\s+of[\\s_-]+",
-    "^salinan\\s+dari[\\s_-]+"
+    "\\s*\\(\\d+\\)$",
+    "\\s*\\((?:another\\s+)?copy(?:\\s*\\d*)?\\)$",
+    "\\s*\\((?:salinan|salin|duplikat)(?:\\s*\\d*)?\\)$",
+    "[\\s_-]+copy(?:[\\s_-]*\\d*)?$",
+    "[\\s_-]+salinan(?:[\\s_-]*\\d*)?$",
+    "[\\s_-]+salin(?:[\\s_-]*\\d*)?$",
+    "[\\s_-]+duplikat(?:[\\s_-]*\\d*)?$",
+    "[\\s_-]+copy[\\s_-]+",
+    "^copy[\\s_-]+of[\\s_-]+",
+    "^salinan[\\s_-]+dari[\\s_-]+"
   ]
 }

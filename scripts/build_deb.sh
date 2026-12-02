@@ -3,7 +3,9 @@ set -euo pipefail
 
 APP_NAME="Rapihin Aja"
 PKG_NAME="rapihin-aja"
-VERSION="0.3.0"
+RAW_VERSION="${1:-${APP_VERSION:-0.4.0}}"
+RAW_VERSION="${RAW_VERSION#v}"
+VERSION="${RAW_VERSION//-/\~}"
 MAINTAINER="Tim Rapihin Aja <dev@rapihin-aja.local>"
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,6 +26,13 @@ if ! command -v dpkg >/dev/null 2>&1 || ! command -v dpkg-deb >/dev/null 2>&1; t
     exit 1
 fi
 
+for rule_file in data/default_rules.json data/general_rules.json data/text_rules.json; do
+    if [[ ! -f "$PROJECT_ROOT/$rule_file" ]]; then
+        echo "Error: file aturan wajib tidak ditemukan: $rule_file"
+        exit 1
+    fi
+done
+
 ARCH="$(dpkg --print-architecture)"
 echo "=== Memulai build $APP_NAME v$VERSION ($ARCH) ==="
 
@@ -35,7 +44,9 @@ rm -rf "$PROJECT_ROOT/build/deb_staging" "$PROJECT_ROOT/dist/$PKG_NAME"
     --onedir \
     --noconsole \
     --name "$PKG_NAME" \
-    --add-data "data:data" \
+    --add-data "data/default_rules.json:data" \
+    --add-data "data/general_rules.json:data" \
+    --add-data "data/text_rules.json:data" \
     --add-data "ui/styles.qss:ui" \
     --add-data "assets:assets" \
     main.py
@@ -87,6 +98,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: $MAINTAINER
+Depends: libgl1, libegl1, libwayland-client0, libwayland-cursor0, libxkbcommon0, libdbus-1-3, libxcb-cursor0 | libxcb-xinerama0
 Description: $APP_NAME - Perapi file otomatis offline dengan karantina duplikat aman dan Undo 1-klik
  Aplikasi desktop berbasis PyQt6 untuk mengelompokkan file secara otomatis,
  memberi saran nama file rapi secara offline, mengamankan duplikat ke karantina,
