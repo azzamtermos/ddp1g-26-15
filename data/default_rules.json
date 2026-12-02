@@ -10,6 +10,8 @@
     ".rpm",
     ".apk",
     ".appimage",
+    ".msix",
+    ".xapk",
     ".tmp",
     ".crdownload",
     ".part",
@@ -98,6 +100,11 @@
         "akreditasi",
         "keuangan",
         "kwitansi",
+        "kuitansi",
+        "rapot",
+        "pengumuman",
+        "daftar siswa",
+        "laporan kegiatan",
         "invoice",
         "tagihan",
         "slip",
@@ -124,8 +131,12 @@
         ".xlsx",
         ".xls",
         ".xlsm",
+        ".xlsb",
+        ".xltx",
         ".csv",
-        ".ods"
+        ".tsv",
+        ".ods",
+        ".numbers"
       ]
     },
     "Soal_dan_Ujian": {
@@ -138,8 +149,6 @@
         "uts",
         "uas",
         "ukk",
-        "us",
-        "un",
         "akm",
         "anbk",
         "osn",
@@ -155,6 +164,8 @@
       "partial_keywords": [
         "soal",
         "ujian",
+        "ujian sekolah",
+        "ujian nasional",
         "ulangan",
         "kuis",
         "quiz",
@@ -189,8 +200,6 @@
       "exact_keywords": [
         "rpp",
         "atp",
-        "cp",
-        "tp",
         "kkp",
         "kkm",
         "kktp",
@@ -204,6 +213,8 @@
         "materi",
         "modul",
         "bahan ajar",
+        "capaian pembelajaran",
+        "tujuan pembelajaran",
         "silabus",
         "prota",
         "promes",
@@ -240,6 +251,8 @@
       "extensions": [
         ".pptx",
         ".ppt",
+        ".pptm",
+        ".ppsx",
         ".odp",
         ".key",
         ".epub"
@@ -251,13 +264,17 @@
       "extensions": [
         ".jpg",
         ".jpeg",
+        ".jfif",
         ".png",
         ".webp",
         ".heic",
+        ".heif",
+        ".avif",
         ".gif",
         ".bmp",
         ".svg",
         ".ico",
+        ".tif",
         ".tiff"
       ]
     },
@@ -270,12 +287,21 @@
         ".avi",
         ".mov",
         ".webm",
+        ".3gp",
+        ".wmv",
+        ".m4v",
+        ".flv",
+        ".mpg",
+        ".mpeg",
         ".mp3",
         ".wav",
         ".m4a",
         ".flac",
         ".ogg",
-        ".aac"
+        ".aac",
+        ".opus",
+        ".wma",
+        ".amr"
       ]
     },
     "Paket_File_ZIP": {
@@ -287,6 +313,7 @@
         ".7z",
         ".tar",
         ".gz",
+        ".tgz",
         ".bz2",
         ".xz",
         ".iso"
@@ -298,11 +325,13 @@
       "extensions": [
         ".exe",
         ".msi",
+        ".msix",
         ".dmg",
         ".pkg",
         ".deb",
         ".rpm",
         ".apk",
+        ".xapk",
         ".appimage"
       ]
     }

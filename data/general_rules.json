@@ -11,6 +11,8 @@
     ".rpm",
     ".apk",
     ".appimage",
+    ".msix",
+    ".xapk",
     ".tmp",
     ".crdownload",
     ".part",
@@ -50,10 +52,14 @@
         ".pdf",
         ".doc",
         ".docx",
+        ".docm",
+        ".dotx",
         ".txt",
         ".rtf",
         ".odt",
-        ".md"
+        ".md",
+        ".epub",
+        ".pages"
       ]
     },
     "Presentasi": {
@@ -62,6 +68,8 @@
       "extensions": [
         ".ppt",
         ".pptx",
+        ".pptm",
+        ".ppsx",
         ".odp",
         ".key"
       ]
@@ -73,8 +81,12 @@
         ".xls",
         ".xlsx",
         ".xlsm",
+        ".xlsb",
+        ".xltx",
         ".csv",
-        ".ods"
+        ".tsv",
+        ".ods",
+        ".numbers"
       ]
     },
     "Foto_dan_Gambar": {
@@ -83,13 +95,17 @@
       "extensions": [
         ".jpg",
         ".jpeg",
+        ".jfif",
         ".png",
         ".webp",
         ".heic",
+        ".heif",
+        ".avif",
         ".gif",
         ".bmp",
         ".svg",
         ".ico",
+        ".tif",
         ".tiff"
       ]
     },
@@ -102,12 +118,21 @@
         ".avi",
         ".mov",
         ".webm",
+        ".3gp",
+        ".wmv",
+        ".m4v",
+        ".flv",
+        ".mpg",
+        ".mpeg",
         ".mp3",
         ".wav",
         ".m4a",
         ".flac",
         ".ogg",
-        ".aac"
+        ".aac",
+        ".opus",
+        ".wma",
+        ".amr"
       ]
     },
     "Paket_File_ZIP": {
@@ -119,6 +144,7 @@
         ".7z",
         ".tar",
         ".gz",
+        ".tgz",
         ".bz2",
         ".xz",
         ".iso"
@@ -130,11 +156,13 @@
       "extensions": [
         ".exe",
         ".msi",
+        ".msix",
         ".dmg",
         ".pkg",
         ".deb",
         ".rpm",
         ".apk",
+        ".xapk",
         ".appimage"
       ]
     }

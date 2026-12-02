@@ -106,6 +106,40 @@ def _create_test_docx(file_path: Path, paragraphs: list[str]) -> None:
         zf.writestr("word/document.xml", document_xml)
 
 
+def _create_raw_docx(file_path: Path, body_xml: str) -> None:
+    """Membuat file DOCX dengan isi `<w:body>` XML mentah untuk menguji edge case XML."""
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document '
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+        f"<w:body>{body_xml}</w:body>"
+        "</w:document>"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        "</Types>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+
+    with zipfile.ZipFile(file_path, "w") as zf:
+        zf.writestr("[Content_Types].xml", content_types_xml)
+        zf.writestr("_rels/.rels", rels_xml)
+        zf.writestr("word/document.xml", document_xml)
+
+
 def test_determine_category_by_extension(tmp_path: Path) -> None:
     """Menguji penentuan kategori berdasarkan ekstensi file umum."""
     scanner = FolderScanner(rules_path="data/default_rules.json")
@@ -502,3 +536,166 @@ def test_partial_keywords_word_boundary_prevents_false_positives(tmp_path: Path)
 
     for name, expected_category in expected.items():
         assert by_name[name].category == expected_category, f"Salah kategori untuk {name}"
+
+
+def test_docx_xml_handles_br_tab_and_skips_mc_fallback(tmp_path: Path) -> None:
+    """Memastikan ekstraksi XML .docx memecah <w:br/>, memberi spasi <w:tab/>, dan melewati <mc:Fallback>."""
+    scanner = FolderScanner(profile="guru")
+    docx_path = tmp_path / "Document (1).docx"
+    _create_raw_docx(
+        docx_path,
+        (
+            "<w:p><w:r>"
+            "<w:t>PEMERINTAH KABUPATEN BOGOR</w:t><w:br/>"
+            "<w:t>UNDANGAN</w:t><w:tab/><w:t>RAPAT</w:t><w:tab/><w:t>KOMITE</w:t><w:br/>"
+            "<w:t>Dengan hormat kami mengundang Bapak Ibu.</w:t>"
+            "</w:r></w:p>"
+            "<w:p>"
+            "<mc:AlternateContent>"
+            "<mc:Choice><w:drawing><w:txbxContent>"
+            "<w:p><w:r><w:t>Teks Kotak Unik</w:t></w:r></w:p>"
+            "</w:txbxContent></w:drawing></mc:Choice>"
+            "<mc:Fallback><w:pict><w:txbxContent>"
+            "<w:p><w:r><w:t>Teks Kotak Unik</w:t></w:r></w:p>"
+            "</w:txbxContent></w:pict></mc:Fallback>"
+            "</mc:AlternateContent>"
+            "</w:p>"
+        ),
+    )
+
+    extracted = scanner._extract_docx_text(docx_path)
+    lines = extracted.splitlines()
+    assert lines[0] == "PEMERINTAH KABUPATEN BOGOR"
+    assert lines[1] == "UNDANGAN RAPAT KOMITE"
+    assert lines.count("Teks Kotak Unik") == 1
+
+    items = scanner.scan_directory(str(tmp_path))
+    assert len(items) == 1
+    assert items[0].suggested_name == "Undangan_Rapat_Komite.docx"
+    assert items[0].category == "Administrasi_dan_Nilai"
+
+
+def test_dot_separator_new_teacher_keywords_and_trimmed_false_positives(tmp_path: Path) -> None:
+    """Menguji pemisah titik, kata kunci guru baru, serta pencegahan false positive us/un/cp/tp."""
+    scanner = FolderScanner(profile="guru")
+    expected = {
+        "Daftar.Hadir.Siswa.pdf": "Administrasi_dan_Nilai",
+        "Lembar.Kerja.IPA.pdf": "Materi_dan_Bahan_Ajar",
+        "Kuitansi_Pembayaran_SPP.pdf": "Administrasi_dan_Nilai",
+        "Rapot_Semester_1.pdf": "Administrasi_dan_Nilai",
+        "Pengumuman_Libur_Sekolah.pdf": "Administrasi_dan_Nilai",
+        "Daftar_Siswa_Kelas_10.docx": "Administrasi_dan_Nilai",
+        "Laporan_Kegiatan_OSIS.pdf": "Administrasi_dan_Nilai",
+        "Ujian_Sekolah_Matematika.pdf": "Soal_dan_Ujian",
+        "About_Us.pdf": "Lainnya",
+        "UN_Charter_History.pdf": "Lainnya",
+        "Manual_Router_TP-Link.pdf": "Lainnya",
+        "Daftar_CP_Panitia.pdf": "Lainnya",
+    }
+    for name in expected:
+        (tmp_path / name).write_bytes(b"isi-dummy")
+
+    items = scanner.scan_directory(str(tmp_path))
+    by_name = {item.file_name: item for item in items}
+    for name, expected_category in expected.items():
+        assert by_name[name].category == expected_category, f"Salah kategori untuk {name}"
+
+
+def test_text_rules_new_generic_letterhead_and_whitelist(tmp_path: Path) -> None:
+    """Menguji pola generik baru, filter kop sekolah/salam/email, dan whitelist judul."""
+    scanner = FolderScanner(profile="guru")
+
+    generic_names = [
+        "Dokumen1.docx",
+        "Dokumen (1).docx",
+        "New Microsoft Word Document.docx",
+        "Untitled document.pdf",
+        "Dokumen tanpa judul.pdf",
+        "Untitled design.pdf",
+        "Desain tanpa judul.pdf",
+        "New Doc 2026-11-18 14.30.pdf",
+        "Adobe Scan 18 Nov 2026.pdf",
+        "Scan (1).pdf",
+    ]
+    for name in generic_names:
+        assert scanner._is_generic_filename(tmp_path / name) is True, f"Harus generik: {name}"
+
+    assert scanner._is_generic_filename(tmp_path / "Dokumen_Tak_Dikenal.pdf") is False
+    assert scanner._is_generic_filename(tmp_path / "scan_ktp.pdf") is False
+
+    pdf_path = tmp_path / "Dokumen (1).pdf"
+    _create_test_pdf(
+        pdf_path,
+        [
+            "SMAN 1 CONTOH NUSANTARA",
+            "tatausaha@contohsekolah.example",
+            "Kepada Yth. Bapak Ibu Guru",
+            "PENGUMUMAN LIBUR SEMESTER GANJIL",
+        ],
+    )
+    items = scanner.scan_directory(str(tmp_path))
+    assert len(items) == 1
+    assert items[0].suggested_name == "Pengumuman_Libur_Semester_Ganjil.pdf"
+    assert items[0].category == "Administrasi_dan_Nilai"
+
+
+def test_everyday_extensions_coverage_guru_and_general(tmp_path: Path) -> None:
+    """Memastikan seluruh ekstensi harian baru terklasifikasi rapi di Mode Guru dan Mode Umum."""
+    common_extensions = {
+        ".jfif": "Foto_dan_Gambar",
+        ".tif": "Foto_dan_Gambar",
+        ".avif": "Foto_dan_Gambar",
+        ".heif": "Foto_dan_Gambar",
+        ".opus": "Video_dan_Audio",
+        ".3gp": "Video_dan_Audio",
+        ".wmv": "Video_dan_Audio",
+        ".m4v": "Video_dan_Audio",
+        ".flv": "Video_dan_Audio",
+        ".mpg": "Video_dan_Audio",
+        ".mpeg": "Video_dan_Audio",
+        ".wma": "Video_dan_Audio",
+        ".amr": "Video_dan_Audio",
+        ".7z": "Paket_File_ZIP",
+        ".rar": "Paket_File_ZIP",
+        ".tgz": "Paket_File_ZIP",
+        ".msix": "Installer_Aplikasi",
+        ".xapk": "Installer_Aplikasi",
+    }
+    guru_specific = {
+        ".epub": "Materi_dan_Bahan_Ajar",
+        ".pptm": "Materi_dan_Bahan_Ajar",
+        ".ppsx": "Materi_dan_Bahan_Ajar",
+        ".xlsb": "Administrasi_dan_Nilai",
+        ".xltx": "Administrasi_dan_Nilai",
+        ".tsv": "Administrasi_dan_Nilai",
+        ".numbers": "Administrasi_dan_Nilai",
+    }
+    umum_specific = {
+        ".epub": "Dokumen",
+        ".docm": "Dokumen",
+        ".dotx": "Dokumen",
+        ".pages": "Dokumen",
+        ".pptm": "Presentasi",
+        ".ppsx": "Presentasi",
+        ".xlsb": "Spreadsheet",
+        ".xltx": "Spreadsheet",
+        ".tsv": "Spreadsheet",
+        ".numbers": "Spreadsheet",
+    }
+
+    all_exts = set(common_extensions) | set(guru_specific) | set(umum_specific)
+    for ext in all_exts:
+        (tmp_path / f"berkas_uji{ext}").write_bytes(b"konten-uji")
+
+    guru_scanner = FolderScanner(profile="guru")
+    umum_scanner = FolderScanner(profile="umum")
+
+    for ext, cat in {**common_extensions, **guru_specific}.items():
+        assert guru_scanner.determine_category(tmp_path / f"berkas_uji{ext}") == cat, (
+            f"Guru gagal pada {ext}"
+        )
+
+    for ext, cat in {**common_extensions, **umum_specific}.items():
+        assert umum_scanner.determine_category(tmp_path / f"berkas_uji{ext}") == cat, (
+            f"Umum gagal pada {ext}"
+        )

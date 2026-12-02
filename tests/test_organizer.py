@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.models import FilePlanItem
-from core.organizer import SafeFileOrganizer
+from core.organizer import SafeFileOrganizer, has_quarantine_items
 
 
 def test_resolve_conflict_path_adds_incremental_suffix(tmp_path: Path) -> None:
@@ -670,3 +670,16 @@ def test_execute_plan_saves_partial_undo_log_on_unexpected_crash(
     assert restored == 1
     assert errors == []
     assert file_1.exists()
+
+
+def test_has_quarantine_items(tmp_path: Path) -> None:
+    """Memastikan helper has_quarantine_items hanya bernilai True jika karantina ada dan terisi."""
+    assert has_quarantine_items("") is False
+    assert has_quarantine_items(str(tmp_path)) is False
+
+    quarantine_dir = tmp_path / "_Karantina_Duplikat"
+    quarantine_dir.mkdir()
+    assert has_quarantine_items(str(tmp_path)) is False
+
+    (quarantine_dir / "duplikat.pdf").write_bytes(b"isi")
+    assert has_quarantine_items(str(tmp_path)) is True

@@ -327,7 +327,7 @@ class FolderScanner:
             return ""
 
     def _extract_docx_text(self, file_path: Path) -> str:
-        """Membaca teks paragraf awal `.docx` dari `word/document.xml` menggunakan zipfile & xml."""
+        """Membaca teks paragraf awal `.docx` dari `word/document.xml` tanpa duplikasi TextBox."""
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
                 xml_bytes = zf.read("word/document.xml")
@@ -335,20 +335,54 @@ class FolderScanner:
         except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError):
             return ""
 
-        paragraphs: list[str] = []
-        for elem in root.iter():
-            if elem.tag.endswith("}p") or elem.tag == "p":
-                texts = [
-                    child.text
-                    for child in elem.iter()
-                    if (child.tag.endswith("}t") or child.tag == "t") and child.text
-                ]
-                paragraph_text = "".join(texts).strip()
-                if paragraph_text:
-                    paragraphs.append(paragraph_text)
-                    if len(paragraphs) >= 40:
+        max_lines = 40
+        lines: list[str] = []
+
+        def _flush_chunks(chunks: list[str]) -> None:
+            if not chunks or len(lines) >= max_lines:
+                chunks.clear()
+                return
+            joined = "".join(chunks)
+            chunks.clear()
+            for raw_line in joined.splitlines():
+                stripped = raw_line.strip()
+                if stripped:
+                    lines.append(stripped)
+                    if len(lines) >= max_lines:
+                        return
+
+        def _walk(node: ET.Element, current_chunks: list[str] | None) -> None:
+            if len(lines) >= max_lines:
+                return
+            local = node.tag.rsplit("}", 1)[-1] if "}" in node.tag else node.tag
+            if local == "Fallback":
+                return
+            if local == "p":
+                if current_chunks is not None:
+                    _flush_chunks(current_chunks)
+                para_chunks: list[str] = []
+                for child in node:
+                    _walk(child, para_chunks)
+                    if len(lines) >= max_lines:
                         break
-        return "\n".join(paragraphs)
+                _flush_chunks(para_chunks)
+                return
+
+            if current_chunks is not None:
+                if local == "t" and node.text:
+                    current_chunks.append(node.text)
+                elif local in ("br", "cr"):
+                    current_chunks.append("\n")
+                elif local == "tab":
+                    current_chunks.append(" ")
+
+            for child in node:
+                _walk(child, current_chunks)
+                if len(lines) >= max_lines:
+                    break
+
+        _walk(root, None)
+        return "\n".join(lines)
 
     def _clean_title_words(self, line: str) -> list[str]:
         """Membersihkan karakter ilegal dan memastikan panjang kata sesuai syarat judul (2-7 kata)."""

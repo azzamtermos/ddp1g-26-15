@@ -12,6 +12,10 @@ from core.organizer import SafeFileOrganizer
 from core.scanner import FolderScanner
 
 
+class _WorkerCancelledError(Exception):
+    """Pengecualian internal untuk menghentikan worker secara kooperatif saat dibatalkan."""
+
+
 class ScanWorker(QThread):
     """Thread pekerja untuk menjalankan pemeriksaan folder dan deteksi duplikat.
 
@@ -47,26 +51,45 @@ class ScanWorker(QThread):
 
     def run(self) -> None:
         """Menjalankan tahapan pemeriksaan folder, cek duplikat, dan hitung penghematan ruang."""
+        def _emit_progress(percent: int, message: str) -> None:
+            if self.isInterruptionRequested():
+                raise _WorkerCancelledError()
+            self.progress_updated.emit(percent, message)
+
         try:
+            if self.isInterruptionRequested():
+                return
+
             scanner = FolderScanner(rules_path=self.rules_path, profile=self.profile)
             duplicate_finder = DuplicateFinder(
                 rules_path=self.rules_path, profile=self.profile
             )
 
-            self.progress_updated.emit(0, "Sedang memeriksa isi folder...")
+            _emit_progress(0, "Sedang memeriksa isi folder...")
             items = scanner.scan_directory(
                 self.folder_path,
-                progress_callback=self.progress_updated.emit,
+                progress_callback=_emit_progress,
             )
+
+            if self.isInterruptionRequested():
+                return
 
             if items:
                 items = duplicate_finder.mark_duplicates(
                     items,
-                    progress_callback=self.progress_updated.emit,
+                    progress_callback=_emit_progress,
                 )
+                if self.isInterruptionRequested():
+                    return
                 items = duplicate_finder.detect_obsolete_installers(items)
 
+            if self.isInterruptionRequested():
+                return
+
             wasted_space_info = duplicate_finder.calculate_wasted_space(items)
+            if self.isInterruptionRequested():
+                return
+
             if items:
                 self.progress_updated.emit(
                     100, f"Pemeriksaan selesai ({len(items)} file ditemukan)."
@@ -76,7 +99,11 @@ class ScanWorker(QThread):
                     100, "Folder sudah bersih, tidak ada file di tingkat utama."
                 )
             self.scan_finished.emit(items, wasted_space_info)
+        except _WorkerCancelledError:
+            return
         except Exception:  # noqa: BLE001
+            if self.isInterruptionRequested():
+                return
             self.error_occurred.emit(
                 "Maaf, folder tidak dapat diperiksa saat ini. "
                 "Pastikan folder masih tersedia dan dapat dibuka."
@@ -121,31 +148,45 @@ class OrganizeWorker(QThread):
 
     def run(self) -> None:
         """Menjalankan metode pada `SafeFileOrganizer` sesuai mode aksi yang dipilih."""
+        def _emit_progress(percent: int, message: str) -> None:
+            if self.isInterruptionRequested():
+                raise _WorkerCancelledError()
+            self.progress_updated.emit(percent, message)
+
         try:
+            if self.isInterruptionRequested():
+                return
+
             organizer = SafeFileOrganizer(undo_log_path=self.undo_log_path)
 
             if self.mode == "organize":
-                self.progress_updated.emit(0, "Sedang merapikan file...")
+                _emit_progress(0, "Sedang merapikan file...")
                 count, errors = organizer.execute_plan(
                     self.items,
-                    progress_callback=self.progress_updated.emit,
+                    progress_callback=_emit_progress,
                 )
+                if self.isInterruptionRequested():
+                    return
                 self.progress_updated.emit(100, "Perapian file selesai.")
                 self.operation_finished.emit(count, errors)
 
             elif self.mode == "undo":
-                self.progress_updated.emit(
+                _emit_progress(
                     30, "Sedang mengembalikan file ke lokasi dan nama aslinya..."
                 )
                 count, errors = organizer.undo_last_operation()
+                if self.isInterruptionRequested():
+                    return
                 self.progress_updated.emit(100, "Pembatalan selesai.")
                 self.operation_finished.emit(count, errors)
 
             elif self.mode == "empty_quarantine":
-                self.progress_updated.emit(
+                _emit_progress(
                     30, "Sedang memindahkan file karantina ke Tempat Sampah..."
                 )
                 count, errors = organizer.empty_quarantine_to_trash(self.base_folder_path)
+                if self.isInterruptionRequested():
+                    return
                 self.progress_updated.emit(100, "Pembersihan folder karantina selesai.")
                 self.operation_finished.emit(count, errors)
 
@@ -153,7 +194,11 @@ class OrganizeWorker(QThread):
                 self.error_occurred.emit(
                     "Tindakan tidak dapat dijalankan. Silakan coba lagi."
                 )
+        except _WorkerCancelledError:
+            return
         except Exception:  # noqa: BLE001
+            if self.isInterruptionRequested():
+                return
             self.error_occurred.emit(
                 "Maaf, terjadi kendala saat memproses file. "
                 "Pastikan tidak ada file yang sedang terbuka di aplikasi lain."

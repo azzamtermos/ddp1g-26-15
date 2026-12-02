@@ -273,6 +273,65 @@ QMessageBox QPushButton {
     padding: 7px 14px;
 }
 
+QMessageBox QPushButton#DialogPrimaryButton {
+    background-color: #0067C0;
+    color: #FFFFFF;
+    border: 1px solid #005A9E;
+    font-weight: 600;
+}
+
+QMessageBox QPushButton#DialogPrimaryButton:hover {
+    background-color: #005A9E;
+    border-color: #004578;
+}
+
+QMessageBox QPushButton#DialogPrimaryButton:pressed {
+    background-color: #004578;
+}
+
+QMessageBox QPushButton#DialogPrimaryButton[appMode="umum"] {
+    background-color: #C2410C;
+    color: #FFFFFF;
+    border: 1px solid #9A3412;
+}
+
+QMessageBox QPushButton#DialogPrimaryButton[appMode="umum"]:hover {
+    background-color: #9A3412;
+    border-color: #7C2D12;
+}
+
+QMessageBox QPushButton#DialogPrimaryButton[appMode="umum"]:pressed {
+    background-color: #7C2D12;
+}
+
+QMessageBox QPushButton#DialogSecondaryButton,
+QMessageBox QPushButton[text="&No"],
+QMessageBox QPushButton[text="No"],
+QMessageBox QPushButton[text="&Cancel"],
+QMessageBox QPushButton[text="Cancel"] {
+    background-color: #FFFFFF;
+    color: #18181B;
+    border: 1px solid #CBD5E1;
+    font-weight: 500;
+}
+
+QMessageBox QPushButton#DialogSecondaryButton:hover,
+QMessageBox QPushButton[text="&No"]:hover,
+QMessageBox QPushButton[text="No"]:hover,
+QMessageBox QPushButton[text="&Cancel"]:hover,
+QMessageBox QPushButton[text="Cancel"]:hover {
+    background-color: #F8FAFC;
+    border-color: #94A3B8;
+}
+
+QMessageBox QPushButton#DialogSecondaryButton:pressed,
+QMessageBox QPushButton[text="&No"]:pressed,
+QMessageBox QPushButton[text="No"]:pressed,
+QMessageBox QPushButton[text="&Cancel"]:pressed,
+QMessageBox QPushButton[text="Cancel"]:pressed {
+    background-color: #F1F5F9;
+}
+
 /* Tombol Sekunder Netral (Outline) */
 QPushButton#SecondaryButton {
     background-color: #FFFFFF;
@@ -593,6 +652,13 @@ QPushButton#RenameRejectButton[active="true"] {
 
 QPushButton#RenameRejectButton[active="true"]:hover {
     background-color: #FECACA;
+}
+
+QPushButton#RenameAcceptButton:disabled,
+QPushButton#RenameRejectButton:disabled {
+    background-color: #F8FAFC;
+    color: #94A3B8;
+    border-color: #E2E8F0;
 }
 
 /* Pill Badge Status di Kolom 4 */

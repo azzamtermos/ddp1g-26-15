@@ -479,4 +479,28 @@ class SafeFileOrganizer:
         return trashed_count, errors
 
 
+def has_quarantine_items(
+    base_folder_path: str,
+    quarantine_folder: str = SafeFileOrganizer.QUARANTINE_FOLDER,
+) -> bool:
+    """Memeriksa secara ringan apakah folder karantina ada dan berisi minimal satu entri.
+
+    Args:
+        base_folder_path: Alamat folder utama tempat folder karantina berada.
+        quarantine_folder: Nama folder karantina relatif terhadap folder utama.
+
+    Returns:
+        `True` jika folder karantina ada dan berisi minimal 1 item, selain itu `False`.
+    """
+    if not base_folder_path or not str(base_folder_path).strip():
+        return False
+    quarantine_dir = Path(base_folder_path) / quarantine_folder
+    try:
+        if not quarantine_dir.exists() or not quarantine_dir.is_dir():
+            return False
+        return any(quarantine_dir.iterdir())
+    except OSError:
+        return False
+
+
 FileOrganizer = SafeFileOrganizer

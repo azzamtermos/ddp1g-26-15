@@ -562,6 +562,13 @@ class FilterBarWidget(QWidget):
         super().__init__(parent)
         self.setObjectName("FilterBar")
         self._active_mode: str = "all"
+        self._controls_enabled: bool = True
+        self._counts: dict[str, int] = {
+            "all": 0,
+            "rename": 0,
+            "duplicate": 0,
+            "manual": 0,
+        }
         self._buttons: dict[str, QPushButton] = {}
         self._base_labels: dict[str, str] = {}
 
@@ -582,6 +589,14 @@ class FilterBarWidget(QWidget):
             layout.addWidget(btn)
 
         layout.addStretch(1)
+
+    def set_controls_enabled(self, enabled: bool) -> None:
+        """Mengatur aktif/nonaktif tombol filter saat proses latar belakang berjalan."""
+        self._controls_enabled = bool(enabled)
+        for key, btn in self._buttons.items():
+            btn.setEnabled(
+                self._controls_enabled and (key == "all" or self._counts.get(key, 0) > 0)
+            )
 
     def set_accent_mode(self, mode: str) -> None:
         """Memperbarui warna aksen tab filter yang aktif sesuai mode aplikasi."""
@@ -613,24 +628,23 @@ class FilterBarWidget(QWidget):
         obsolete: int = 0,
     ) -> None:
         """Memperbarui angka pada masing-masing tab filter dan menonaktifkan tab kosong."""
-        counts = {
+        self._counts = {
             "all": total,
             "rename": rename,
             "duplicate": duplicate,
             "manual": manual,
         }
         for key, btn in self._buttons.items():
-            count = counts[key]
+            count = self._counts[key]
             label = (
                 "Duplikat && Usang"
                 if key == "duplicate" and obsolete > 0
                 else self._base_labels[key]
             )
             btn.setText(f"{label} ({count})")
-            if key != "all":
-                btn.setEnabled(count > 0)
+            btn.setEnabled(self._controls_enabled and (key == "all" or count > 0))
 
-        if self._active_mode != "all" and counts.get(self._active_mode, 0) == 0:
+        if self._active_mode != "all" and self._counts.get(self._active_mode, 0) == 0:
             self.set_active_filter("all", emit_signal=True)
 
 
@@ -719,10 +733,11 @@ class StatusBadgeWidget(QWidget):
 
         layout.addWidget(self.pill_label)
 
-    def set_rename_highlighted(self, highlighted: bool) -> None:
+    def set_rename_highlighted(self, highlighted: bool, repolish: bool = True) -> None:
         """Menyesuaikan latar kontainer agar menyatu dengan baris usulan nama yang disetujui."""
         self.setProperty("renameHighlighted", highlighted)
-        _repolish_widget(self)
+        if repolish:
+            _repolish_widget(self)
 
 
 class PreviewTableWidget(QTableWidget):
@@ -760,6 +775,7 @@ class PreviewTableWidget(QTableWidget):
         ] = {}
         self._current_filter_mode: str = "all"
         self._accent_mode: str = "guru"
+        self._interactive_enabled: bool = True
         self.setProperty("appMode", "guru")
 
         vertical_header = self.verticalHeader()
@@ -776,7 +792,8 @@ class PreviewTableWidget(QTableWidget):
             horizontal_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(0, 52)
             horizontal_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            horizontal_header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+            horizontal_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+            self.setColumnWidth(2, 190)
             horizontal_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
             self.setColumnWidth(3, 176)
 
@@ -786,14 +803,60 @@ class PreviewTableWidget(QTableWidget):
             return ("#C2410C", "#9A3412")
         return ("#0067C0", "#005A9E")
 
+    def clear_items(self) -> None:
+        """Mengosongkan isi tabel pratinjau tanpa memicu flicker visual berlebih."""
+        self.setUpdatesEnabled(False)
+        self.blockSignals(True)
+        try:
+            self._items.clear()
+            self._row_checkboxes.clear()
+            self._row_checkbox_containers.clear()
+            self._row_status_widgets.clear()
+            self._rename_rows.clear()
+            self._current_filter_mode = "all"
+            self.setRowCount(0)
+        finally:
+            self.blockSignals(False)
+            self.setUpdatesEnabled(True)
+
+    def set_interactive_enabled(self, enabled: bool) -> None:
+        """Mengunci atau membuka interaksi checkbox dan tombol rename saat worker aktif."""
+        self._interactive_enabled = bool(enabled)
+        self.setUpdatesEnabled(False)
+        try:
+            for item, checkbox in zip(self._items, self._row_checkboxes):
+                checkbox.setEnabled(self._interactive_enabled and not item.is_skipped)
+            for _container, _orig, _sugg, accept_btn, reject_btn in self._rename_rows.values():
+                accept_btn.setEnabled(self._interactive_enabled)
+                reject_btn.setEnabled(self._interactive_enabled)
+        finally:
+            self.setUpdatesEnabled(True)
+
     def set_accent_mode(self, mode: str) -> None:
         """Memperbarui warna aksen tabel dan seluruh checkbox sesuai mode aplikasi."""
         self._accent_mode = "umum" if mode == "umum" else "guru"
-        self.setProperty("appMode", self._accent_mode)
-        _repolish_widget(self)
-        accent, hover = self._accent_colors()
-        for checkbox in self._row_checkboxes:
-            checkbox.set_accent_palette(accent, hover)
+        self.setUpdatesEnabled(False)
+        try:
+            self.setProperty("appMode", self._accent_mode)
+            _repolish_widget(self)
+            accent, hover = self._accent_colors()
+            for checkbox in self._row_checkboxes:
+                checkbox.set_accent_palette(accent, hover)
+        finally:
+            self.setUpdatesEnabled(True)
+
+    @staticmethod
+    def _build_target_tooltip(item: FilePlanItem) -> str:
+        """Menyusun tooltip kolom tujuan yang selalu sinkron dengan status persetujuan rename."""
+        if item.is_skipped:
+            return "File ini tidak dipindahkan dan tetap di folder asal."
+        final_name = item.final_name
+        if item.suggested_name and item.proposed_path.endswith(item.suggested_name):
+            prefix = item.proposed_path[: -len(item.suggested_name)]
+            return f"{prefix}{final_name}"
+        if item.proposed_path and not item.suggested_name:
+            return item.proposed_path
+        return f"{item.category}/{final_name}"
 
     @staticmethod
     def _is_rename_eligible(item: FilePlanItem) -> bool:
@@ -820,193 +883,232 @@ class PreviewTableWidget(QTableWidget):
 
     def populate_items(self, items: list[FilePlanItem]) -> None:
         """Mengisi tabel dengan FilePlanItem terurut cerdas, checkbox Fluent, dan kontrol rename."""
-        self._items = sorted(items, key=self._sort_key)
-        self._row_checkboxes.clear()
-        self._row_checkbox_containers.clear()
-        self._row_status_widgets.clear()
-        self._rename_rows.clear()
-        self._current_filter_mode = "all"
+        self.setUpdatesEnabled(False)
+        self.blockSignals(True)
+        try:
+            self._items = sorted(items, key=self._sort_key)
+            self._row_checkboxes.clear()
+            self._row_checkbox_containers.clear()
+            self._row_status_widgets.clear()
+            self._rename_rows.clear()
+            self._current_filter_mode = "all"
 
-        self.setRowCount(0)
-        self.setRowCount(len(self._items))
+            self.setRowCount(0)
+            self.setRowCount(len(self._items))
 
-        italic_font = QFont()
-        italic_font.setItalic(True)
+            italic_font = QFont()
+            italic_font.setItalic(True)
+            accent, hover = self._accent_colors()
 
-        for row_idx, item in enumerate(self._items):
-            size_text = _format_file_size(item.file_size)
+            for row_idx, item in enumerate(self._items):
+                size_text = _format_file_size(item.file_size)
+                is_rename = self._is_rename_eligible(item)
+                is_approved = bool(item.is_rename_approved)
+                is_checked = not item.is_skipped
+                is_highlighted = is_rename and is_approved and is_checked
 
-            # Kolom 0: Checkbox kustom Fluent untuk pengecualian per file
-            cb_container = QWidget(self)
-            cb_container.setObjectName("CheckboxCellContainer")
-            cb_container.setProperty("renameHighlighted", False)
-            cb_layout = QHBoxLayout(cb_container)
-            cb_layout.setContentsMargins(0, 0, 0, 0)
-            cb_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                # Kolom 0: Checkbox kustom Fluent untuk pengecualian per file
+                cb_container = QWidget(self)
+                cb_container.setObjectName("CheckboxCellContainer")
+                cb_container.setProperty("renameHighlighted", is_highlighted)
+                cb_layout = QHBoxLayout(cb_container)
+                cb_layout.setContentsMargins(0, 0, 0, 0)
+                cb_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            checkbox = FluentCheckBox(cb_container)
-            checkbox.set_accent_palette(*self._accent_colors())
-            if item.is_skipped:
-                checkbox.setChecked(False)
-                checkbox.setEnabled(False)
-                checkbox.setToolTip("File ini dibiarkan tetap di folder asal")
-            else:
-                checkbox.setChecked(True)
-                checkbox.setEnabled(True)
-                checkbox.setToolTip("Centang untuk menyertakan file ini saat dirapikan")
-            checkbox.toggled.connect(lambda _checked: self.selection_changed.emit())
-            cb_layout.addWidget(checkbox)
-
-            self.setItem(row_idx, 0, QTableWidgetItem(""))
-            self.setCellWidget(row_idx, 0, cb_container)
-            self._row_checkboxes.append(checkbox)
-            self._row_checkbox_containers.append(cb_container)
-
-            # Kolom 1: Nama file normal atau kartu usulan nama baru 2 baris
-            if self._is_rename_eligible(item):
-                self.setRowHeight(row_idx, 62)
-                rename_container = QWidget(self)
-                rename_container.setObjectName("RenameCellContainer")
-                rename_container.setProperty("renameHighlighted", False)
-
-                rename_layout = QHBoxLayout(rename_container)
-                rename_layout.setContentsMargins(10, 6, 10, 6)
-                rename_layout.setSpacing(8)
-
-                text_stack = QVBoxLayout()
-                text_stack.setContentsMargins(0, 0, 0, 0)
-                text_stack.setSpacing(2)
-
-                orig_label = ElidedLabel(
-                    item.file_name,
-                    elide_mode=Qt.TextElideMode.ElideRight,
-                    parent=rename_container,
-                )
-                orig_label.setObjectName("RenameOrigLabel")
-                orig_label.setProperty("approved", True)
-
-                sugg_label = ElidedLabel(
-                    f"➔ {item.suggested_name or ''}",
-                    elide_mode=Qt.TextElideMode.ElideRight,
-                    parent=rename_container,
-                )
-                sugg_label.setObjectName("RenameSuggLabel")
-                sugg_label.setProperty("approved", True)
-
-                rename_tooltip = (
-                    f"Nama asli: {item.file_name}\n"
-                    f"Usulan nama baru: {item.suggested_name}\n"
-                    f"Ukuran file: {size_text}"
-                )
-                rename_container.setToolTip(rename_tooltip)
-                orig_label.setToolTip(rename_tooltip)
-                sugg_label.setToolTip(rename_tooltip)
-
-                text_stack.addWidget(orig_label)
-                text_stack.addWidget(sugg_label)
-
-                accept_btn = QPushButton("✓", rename_container)
-                accept_btn.setObjectName("RenameAcceptButton")
-                accept_btn.setFixedSize(28, 28)
-                accept_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                accept_btn.setToolTip("Terima usulan nama baru")
-                accept_btn.clicked.connect(
-                    lambda _checked=False, r=row_idx: self._set_row_rename_approved(r, True)
-                )
-
-                reject_btn = QPushButton("✕", rename_container)
-                reject_btn.setObjectName("RenameRejectButton")
-                reject_btn.setFixedSize(28, 28)
-                reject_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                reject_btn.setToolTip("Tolak usulan (tetap gunakan nama asli)")
-                reject_btn.clicked.connect(
-                    lambda _checked=False, r=row_idx: self._set_row_rename_approved(r, False)
-                )
-
-                rename_layout.addLayout(text_stack, stretch=1)
-                rename_layout.addWidget(accept_btn)
-                rename_layout.addWidget(reject_btn)
-
-                col1_item = QTableWidgetItem("")
-                col1_item.setToolTip(rename_tooltip)
-                self.setItem(row_idx, 1, col1_item)
-                self.setCellWidget(row_idx, 1, rename_container)
-                self._rename_rows[row_idx] = (
-                    rename_container,
-                    orig_label,
-                    sugg_label,
-                    accept_btn,
-                    reject_btn,
-                )
-            else:
-                self.setRowHeight(row_idx, 46)
-                name_item = QTableWidgetItem(item.file_name)
-                name_item.setToolTip(f"Nama file: {item.file_name}\nUkuran file: {size_text}")
+                checkbox = FluentCheckBox(cb_container)
+                checkbox.set_accent_palette(accent, hover)
                 if item.is_skipped:
-                    name_item.setForeground(QBrush(QColor("#64748B")))
+                    checkbox.setChecked(False)
+                    checkbox.setEnabled(False)
+                    checkbox.setToolTip("File ini dibiarkan tetap di folder asal")
                 else:
-                    name_item.setForeground(QBrush(QColor("#18181B")))
-                self.setItem(row_idx, 1, name_item)
-
-            # Kolom 2: Folder Tujuan
-            if item.is_skipped:
-                category_item = QTableWidgetItem("(Tetap di Folder Ini)")
-                category_item.setForeground(QBrush(QColor("#64748B")))
-                category_item.setFont(italic_font)
-                category_item.setToolTip("File ini tidak dipindahkan dan tetap di folder asal.")
-            else:
-                category_item = QTableWidgetItem(item.category)
-                category_item.setForeground(QBrush(QColor("#334155")))
-                category_item.setToolTip(item.proposed_path or item.category)
-            self.setItem(row_idx, 2, category_item)
-
-            # Kolom 3: Pill Badge Status
-            if item.is_skipped:
-                status_text = "Perlu Cek Manual"
-                status_variant = "muted"
-                status_tooltip = (
-                    "Dibiarkan di tempat asal karena kategori/isi perlu pengecekan manual."
+                    checkbox.setChecked(True)
+                    checkbox.setEnabled(self._interactive_enabled)
+                    checkbox.setToolTip("Centang untuk menyertakan file ini saat dirapikan")
+                checkbox.toggled.connect(
+                    lambda checked, r=row_idx: self._on_row_checkbox_toggled(r, checked)
                 )
-            elif item.is_obsolete_temp or item.status_label == "Installer Usang":
-                status_text = item.status_label or "Installer Usang"
-                status_variant = "warning"
-                status_tooltip = "File installer atau arsip sementara yang sudah berumur lama."
-            elif item.is_duplicate or item.status_label == "File Duplikat":
-                status_text = item.status_label or "File Duplikat"
-                status_variant = "warning"
-                status_tooltip = (
-                    "File kembar (isi sama persis) yang akan diamankan ke _Karantina_Duplikat."
+                cb_layout.addWidget(checkbox)
+
+                self.setItem(row_idx, 0, QTableWidgetItem(""))
+                self.setCellWidget(row_idx, 0, cb_container)
+                self._row_checkboxes.append(checkbox)
+                self._row_checkbox_containers.append(cb_container)
+
+                # Kolom 1: Nama file normal atau kartu usulan nama baru 2 baris
+                if is_rename:
+                    self.setRowHeight(row_idx, 62)
+                    rename_container = QWidget(self)
+                    rename_container.setObjectName("RenameCellContainer")
+                    rename_container.setProperty("renameHighlighted", is_highlighted)
+
+                    rename_layout = QHBoxLayout(rename_container)
+                    rename_layout.setContentsMargins(10, 6, 10, 6)
+                    rename_layout.setSpacing(8)
+
+                    text_stack = QVBoxLayout()
+                    text_stack.setContentsMargins(0, 0, 0, 0)
+                    text_stack.setSpacing(2)
+
+                    orig_label = ElidedLabel(
+                        item.file_name,
+                        elide_mode=Qt.TextElideMode.ElideRight,
+                        parent=rename_container,
+                    )
+                    orig_label.setObjectName("RenameOrigLabel")
+                    orig_label.setProperty("approved", is_approved)
+
+                    sugg_label = ElidedLabel(
+                        f"➔ {item.suggested_name or ''}",
+                        elide_mode=Qt.TextElideMode.ElideRight,
+                        parent=rename_container,
+                    )
+                    sugg_label.setObjectName("RenameSuggLabel")
+                    sugg_label.setProperty("approved", is_approved)
+
+                    rename_tooltip = (
+                        f"Nama asli: {item.file_name}\n"
+                        f"Usulan nama baru: {item.suggested_name}\n"
+                        f"Ukuran file: {size_text}"
+                    )
+                    rename_container.setToolTip(rename_tooltip)
+                    orig_label.setToolTip(rename_tooltip)
+                    sugg_label.setToolTip(rename_tooltip)
+
+                    text_stack.addWidget(orig_label)
+                    text_stack.addWidget(sugg_label)
+
+                    accept_btn = QPushButton("✓", rename_container)
+                    accept_btn.setObjectName("RenameAcceptButton")
+                    accept_btn.setProperty("active", is_approved)
+                    accept_btn.setFixedSize(28, 28)
+                    accept_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    accept_btn.setToolTip("Terima usulan nama baru")
+                    accept_btn.setEnabled(self._interactive_enabled)
+                    accept_btn.clicked.connect(
+                        lambda _checked=False, r=row_idx: self._set_row_rename_approved(r, True)
+                    )
+
+                    reject_btn = QPushButton("✕", rename_container)
+                    reject_btn.setObjectName("RenameRejectButton")
+                    reject_btn.setProperty("active", not is_approved)
+                    reject_btn.setFixedSize(28, 28)
+                    reject_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    reject_btn.setToolTip("Tolak usulan (tetap gunakan nama asli)")
+                    reject_btn.setEnabled(self._interactive_enabled)
+                    reject_btn.clicked.connect(
+                        lambda _checked=False, r=row_idx: self._set_row_rename_approved(r, False)
+                    )
+
+                    rename_layout.addLayout(text_stack, stretch=1)
+                    rename_layout.addWidget(accept_btn)
+                    rename_layout.addWidget(reject_btn)
+
+                    col1_item = QTableWidgetItem("")
+                    col1_item.setToolTip(rename_tooltip)
+                    self.setItem(row_idx, 1, col1_item)
+                    self.setCellWidget(row_idx, 1, rename_container)
+                    self._rename_rows[row_idx] = (
+                        rename_container,
+                        orig_label,
+                        sugg_label,
+                        accept_btn,
+                        reject_btn,
+                    )
+                else:
+                    name_item = QTableWidgetItem(item.file_name)
+                    name_item.setToolTip(f"Nama file: {item.file_name}\nUkuran file: {size_text}")
+                    if item.is_skipped:
+                        name_item.setForeground(QBrush(QColor("#64748B")))
+                    else:
+                        name_item.setForeground(QBrush(QColor("#18181B")))
+                    self.setItem(row_idx, 1, name_item)
+
+                # Kolom 2: Folder Tujuan
+                if item.is_skipped:
+                    category_item = QTableWidgetItem("(Tetap di Folder Ini)")
+                    category_item.setForeground(QBrush(QColor("#64748B")))
+                    category_item.setFont(italic_font)
+                    category_item.setToolTip("File ini tidak dipindahkan dan tetap di folder asal.")
+                else:
+                    category_item = QTableWidgetItem(item.category)
+                    category_item.setForeground(QBrush(QColor("#334155")))
+                    category_item.setToolTip(self._build_target_tooltip(item))
+                self.setItem(row_idx, 2, category_item)
+
+                # Kolom 3: Pill Badge Status
+                if item.is_skipped:
+                    status_text = "Perlu Cek Manual"
+                    status_variant = "muted"
+                    status_tooltip = (
+                        "Dibiarkan di tempat asal karena kategori/isi perlu pengecekan manual."
+                    )
+                elif item.is_obsolete_temp or item.status_label == "Installer Usang":
+                    status_text = item.status_label or "Installer Usang"
+                    status_variant = "warning"
+                    status_tooltip = "File installer atau arsip sementara yang sudah berumur lama."
+                elif item.is_duplicate or item.status_label == "File Duplikat":
+                    status_text = item.status_label or "File Duplikat"
+                    status_variant = "warning"
+                    status_tooltip = (
+                        "File kembar (isi sama persis) yang akan diamankan ke _Karantina_Duplikat."
+                    )
+                else:
+                    status_text = item.status_label or "Siap Dirapikan"
+                    status_variant = "ready"
+                    status_tooltip = f"Siap dipindahkan ke folder {item.category}."
+
+                badge_widget = StatusBadgeWidget(
+                    text=status_text,
+                    variant=status_variant,
+                    tooltip=status_tooltip,
+                    parent=self,
                 )
-            else:
-                status_text = item.status_label or "Siap Dirapikan"
-                status_variant = "ready"
-                status_tooltip = f"Siap dipindahkan ke folder {item.category}."
+                badge_widget.setProperty("renameHighlighted", is_highlighted)
+                self.setItem(row_idx, 3, QTableWidgetItem(""))
+                self.setCellWidget(row_idx, 3, badge_widget)
+                self._row_status_widgets.append(badge_widget)
 
-            badge_widget = StatusBadgeWidget(
-                text=status_text,
-                variant=status_variant,
-                tooltip=status_tooltip,
-                parent=self,
-            )
-            self.setItem(row_idx, 3, QTableWidgetItem(""))
-            self.setCellWidget(row_idx, 3, badge_widget)
-            self._row_status_widgets.append(badge_widget)
+                if row_idx in self._rename_rows:
+                    self._refresh_rename_row_visual(row_idx, repolish=False)
 
-            if row_idx in self._rename_rows:
-                self._refresh_rename_row_visual(row_idx)
+            if self._items:
+                self.resizeColumnToContents(2)
+                self.setColumnWidth(2, max(140, min(self.columnWidth(2) + 16, 280)))
+        finally:
+            self.blockSignals(False)
+            self.setUpdatesEnabled(True)
+
+    def _on_row_checkbox_toggled(self, row_idx: int, _checked: bool) -> None:
+        """Menyelaraskan tampilan baris rename, banner, dan ringkasan saat checkbox berubah."""
+        if not self._interactive_enabled:
+            return
+        if row_idx in self._rename_rows:
+            self._refresh_rename_row_visual(row_idx, repolish=True)
+            self.rename_approval_changed.emit()
+        self.selection_changed.emit()
 
     def _set_row_rename_approved(self, row_idx: int, approved: bool) -> None:
         """Mengubah status persetujuan rename pada satu baris dan menyegarkan tampilannya."""
+        if not self._interactive_enabled:
+            return
         if not (0 <= row_idx < len(self._items)) or row_idx not in self._rename_rows:
             return
         self._items[row_idx].is_rename_approved = approved
-        self._refresh_rename_row_visual(row_idx)
+        self._refresh_rename_row_visual(row_idx, repolish=True)
         self.rename_approval_changed.emit()
 
-    def _refresh_rename_row_visual(self, row_idx: int) -> None:
-        """Memperbarui highlight baris hijau lembut, format 2 baris, dan tombol `[✓][✕]`."""
+    def _refresh_rename_row_visual(self, row_idx: int, repolish: bool = True) -> None:
+        """Memperbarui highlight baris hijau lembut, tooltip tujuan, dan tombol `[✓][✕]`."""
         item = self._items[row_idx]
         approved = bool(item.is_rename_approved)
+        is_checked = (
+            self._row_checkboxes[row_idx].isChecked()
+            if 0 <= row_idx < len(self._row_checkboxes)
+            else True
+        )
+        highlighted = approved and is_checked
+
         container, orig_label, sugg_label, accept_btn, reject_btn = self._rename_rows[row_idx]
         cb_container = self._row_checkbox_containers[row_idx]
         status_badge = self._row_status_widgets[row_idx]
@@ -1016,48 +1118,62 @@ class PreviewTableWidget(QTableWidget):
 
         accept_btn.setProperty("active", approved)
         reject_btn.setProperty("active", not approved)
-        container.setProperty("renameHighlighted", approved)
-        cb_container.setProperty("renameHighlighted", approved)
-        status_badge.set_rename_highlighted(approved)
+        container.setProperty("renameHighlighted", highlighted)
+        cb_container.setProperty("renameHighlighted", highlighted)
+        status_badge.set_rename_highlighted(highlighted, repolish=repolish)
 
-        row_brush = QBrush(QColor("#F0FDF4")) if approved else QBrush()
+        row_brush = QBrush(QColor("#F0FDF4")) if highlighted else QBrush()
         for col in (0, 1, 2, 3):
             cell_item = self.item(row_idx, col)
             if cell_item is not None:
                 cell_item.setBackground(row_brush)
 
-        for widget in (container, cb_container, orig_label, sugg_label, accept_btn, reject_btn):
-            _repolish_widget(widget)
+        col2_item = self.item(row_idx, 2)
+        if col2_item is not None:
+            col2_item.setToolTip(self._build_target_tooltip(item))
+
+        if repolish:
+            for widget in (container, cb_container, orig_label, sugg_label, accept_btn, reject_btn):
+                _repolish_widget(widget)
 
         sugg_font = sugg_label.font()
         sugg_font.setStrikeOut(not approved)
         sugg_label.setFont(sugg_font)
 
-        orig_label.update_elision()
-        sugg_label.update_elision()
+        if repolish:
+            orig_label.update_elision()
+            sugg_label.update_elision()
 
     def set_all_renames_approved(self, approved: bool) -> None:
         """Menerima atau menolak seluruh usulan rename yang ada di tabel sekaligus."""
-        if not self._rename_rows:
+        if not self._interactive_enabled or not self._rename_rows:
             return
-        for row_idx in self._rename_rows:
-            self._items[row_idx].is_rename_approved = approved
-            self._refresh_rename_row_visual(row_idx)
+        self.setUpdatesEnabled(False)
+        try:
+            for row_idx in self._rename_rows:
+                self._items[row_idx].is_rename_approved = approved
+                self._refresh_rename_row_visual(row_idx, repolish=True)
+        finally:
+            self.setUpdatesEnabled(True)
         self.rename_approval_changed.emit()
 
     def set_filter_mode(self, mode: str) -> None:
         """Menyaring baris yang tampak menggunakan `setRowHidden` tanpa me-reset pilihan."""
         self._current_filter_mode = mode
-        for row_idx, item in enumerate(self._items):
-            if mode == "rename":
-                visible = self._is_rename_eligible(item)
-            elif mode == "duplicate":
-                visible = bool(item.is_duplicate or item.is_obsolete_temp)
-            elif mode == "manual":
-                visible = bool(item.is_skipped)
-            else:
-                visible = True
-            self.setRowHidden(row_idx, not visible)
+        self.setUpdatesEnabled(False)
+        try:
+            for row_idx, item in enumerate(self._items):
+                if mode == "rename":
+                    visible = self._is_rename_eligible(item)
+                elif mode == "duplicate":
+                    visible = bool(item.is_duplicate or item.is_obsolete_temp)
+                elif mode == "manual":
+                    visible = bool(item.is_skipped)
+                else:
+                    visible = True
+                self.setRowHidden(row_idx, not visible)
+        finally:
+            self.setUpdatesEnabled(True)
 
     def get_filter_counts(self) -> dict[str, int]:
         """Menghitung jumlah item per kategori tab filter pada seluruh isi tabel."""
@@ -1086,12 +1202,17 @@ class PreviewTableWidget(QTableWidget):
         ]
 
     def get_rename_suggestion_counts(self) -> tuple[int, int]:
-        """Mengembalikan tuple (total_usulan_rename, jumlah_yang_disetujui)."""
-        total = len(self._rename_rows)
+        """Mengembalikan tuple (total_usulan_tercentang, jumlah_yang_disetujui)."""
+        checked_rows = [
+            row_idx
+            for row_idx in self._rename_rows
+            if 0 <= row_idx < len(self._row_checkboxes)
+            and self._row_checkboxes[row_idx].isChecked()
+        ]
         approved = sum(
-            1 for row_idx in self._rename_rows if self._items[row_idx].is_rename_approved
+            1 for row_idx in checked_rows if self._items[row_idx].is_rename_approved
         )
-        return total, approved
+        return len(checked_rows), approved
 
     def get_selection_summary(self) -> dict[str, int]:
         """Menghitung ringkasan pilihan di seluruh baris tanpa terpengaruh filter tab aktif."""
@@ -1100,6 +1221,7 @@ class PreviewTableWidget(QTableWidget):
         selected_duplicates = 0
         manual_check_count = 0
         unchecked_count = 0
+        selected_wasted_bytes = 0
 
         for item, cb in zip(self._items, self._row_checkboxes):
             if item.is_skipped:
@@ -1107,8 +1229,10 @@ class PreviewTableWidget(QTableWidget):
             elif cb.isChecked():
                 if item.is_duplicate:
                     selected_duplicates += 1
+                    selected_wasted_bytes += max(0, int(item.file_size))
                 elif item.is_obsolete_temp:
                     selected_obsolete += 1
+                    selected_wasted_bytes += max(0, int(item.file_size))
                 else:
                     selected_ready += 1
             else:
@@ -1122,6 +1246,7 @@ class PreviewTableWidget(QTableWidget):
             "manual_check_count": manual_check_count,
             "unchecked_count": unchecked_count,
             "selected_total": selected_ready + selected_obsolete + selected_duplicates,
+            "selected_wasted_bytes": selected_wasted_bytes,
         }
 
 
